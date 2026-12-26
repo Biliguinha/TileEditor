@@ -3303,10 +3303,24 @@ public class TMUI extends JFrame {
 	 *
 	 **/
 
+	public boolean isHexEditorOpenFor(FileImage img) {
+		return (hexEditorDialog != null
+				&& hexEditorDialog.isDisplayable()
+				&& hexEditorDialog.isVisible()
+				&& hexEditorDialog.getFileImage() == img);
+	}
+
+	public void refreshHexEditor(FileImage img) {
+		if (isHexEditorOpenFor(img)) {
+			hexEditorDialog.refreshFromModel();
+		}
+	}
+
 	public void fileImageModified(FileImage img) {
 		img.setModified(true);
 		setSaveButtonsEnabled(true);
 		saveAllMenuItem.setEnabled(true);
+		refreshHexEditor(img);
 	}
 
 	/**

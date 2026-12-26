@@ -41,11 +41,15 @@ public class ReversibleNewSelectionAction extends ReversibleAction {
     }
 
     public void undo() {
+        int dim = newSelection.getScaledTileDim();
+        newSelection.setLocation(newX * dim, newY * dim);
         owner.encodeSelection(false);    // newSelection
         owner.repaint();
     }
 
     public void redo() {
+        int dim = newSelection.getScaledTileDim();
+        newSelection.setLocation(newX * dim, newY * dim);
         owner.makeSelection(newSelection);
         owner.repaint();
     }

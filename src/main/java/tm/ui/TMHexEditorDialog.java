@@ -133,8 +133,15 @@ public class TMHexEditorDialog extends JDialog {
         updateStatus();
     }
 
+    public FileImage getFileImage() {
+        return fileImage;
+    }
+
     public void refreshFromModel() {
         SwingUtilities.invokeLater(() -> {
+            if (fileImage != null) {
+                this.data = fileImage.getContents();
+            }
             hexPanel.clampCursor();
             hexPanel.repaint();
             updateStatus();

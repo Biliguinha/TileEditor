@@ -327,7 +327,7 @@ public class TMSelectionCanvas extends TMTileCanvas implements MouseInputListene
  **/
     public boolean hasMoved()
     {
-        return (oldX != getX() && oldY != getY());
+        return (oldX != getX() || oldY != getY());
     }
 
 /**

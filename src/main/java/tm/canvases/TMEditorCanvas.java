@@ -54,6 +54,7 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
     private boolean isFloatingSelecting=false;
     private boolean isDraggingPromotedSelection=false;
     private int dragOffsetX=0, dragOffsetY=0;
+    private int dragStartTileX=0, dragStartTileY=0;
     private boolean isDrawingLine=false;
     private int selX1, selY1, selX2, selY2;
 
@@ -281,6 +282,10 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
         // get pixel coordinate
         int x = (int)(e.getX() / scale);
         int y = (int)(e.getY() / scale);
+        if (x < 0) x = 0;
+        else if (x >= canvasWidth) x = canvasWidth - 1;
+        if (y < 0) y = 0;
+        else if (y >= canvasHeight) y = canvasHeight - 1;
         int tileX = x / 8;
         int tileY = y / 8;
 
@@ -318,6 +323,10 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                 colorDraw = getDrawColor(e.getButton());
                 drawLine(x, y, x, y, true);
                 redraw();
+                if (ui.isHexEditorOpenFor(view.getFileImage())) {
+                    packModifiedTiles();
+                    ui.refreshHexEditor(view.getFileImage());
+                }
                 lineX1 = x;
                 lineY1 = y;
                 break;
@@ -347,15 +356,17 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                 // get pixel under cursor
                 int colorRplace = getPixel(x, y);
                 colorDraw = getDrawColor(e.getButton());
-                // replace all occurences of color
-                for (int i=0; i<canvasHeight; i++) {
-                    for (int j=0; j<canvasWidth; j++) {
-                        if (getPixel(j, i) == colorRplace) {
-                            setPixelTraceable(j, i, colorDraw);
+                if (colorDraw != colorRplace) {
+                    // replace all occurences of color
+                    for (int i=0; i<canvasHeight; i++) {
+                        for (int j=0; j<canvasWidth; j++) {
+                            if (getPixel(j, i) == colorRplace) {
+                                setPixelTraceable(j, i, colorDraw);
+                            }
                         }
                     }
+                    commitDrawingOperation("Color Replace");    // i18n
                 }
-                commitDrawingOperation("Color Replace");    // i18n
                 break;
             case MOVE_TOOL:
                 if (hasAreaSelection && isTileInsideAreaSelection(tileX, tileY)) {
@@ -365,6 +376,9 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                     isDraggingPromotedSelection = true;
                     dragOffsetX = e.getX() - selectionCanvas.getX();
                     dragOffsetY = e.getY() - selectionCanvas.getY();
+                    int dim = getScaledTileDim();
+                    dragStartTileX = selectionCanvas.getX() / dim;
+                    dragStartTileY = selectionCanvas.getY() / dim;
                 } else if (!hadFloatingSelection && !hasSelection()) {
                     selX1 = tileX;
                     selY1 = tileY;
@@ -424,6 +438,10 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
             case BRUSH_TOOL:
                 drawLine(lineX1, lineY1, x, y, true);
                 redraw();
+                if (ui.isHexEditorOpenFor(view.getFileImage())) {
+                    packModifiedTiles();
+                    ui.refreshHexEditor(view.getFileImage());
+                }
                 lineX1 = x;
                 lineY1 = y;
                 break;
@@ -500,6 +518,20 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                         isDraggingPromotedSelection = false;
                         if (hasSelection()) {
                             selectionCanvas.snapToGrid();
+                            int dim = getScaledTileDim();
+                            int newTileX = selectionCanvas.getX() / dim;
+                            int newTileY = selectionCanvas.getY() / dim;
+                            if (newTileX != dragStartTileX || newTileY != dragStartTileY) {
+                                view.addReversibleAction(
+                                    new ReversibleMoveSelectionAction(
+                                        selectionCanvas,
+                                        dragStartTileX,
+                                        dragStartTileY,
+                                        newTileX,
+                                        newTileY
+                                    )
+                                );
+                            }
                         }
                     } else if (isFloatingSelecting) {
                         isSelecting = false;
@@ -523,14 +555,18 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                     }
                     break;
                 case BRUSH_TOOL:
-                    commitDrawingOperation("Brush");    // i18n
+                    if (!modifiedTiles.isEmpty()) {
+                        commitDrawingOperation("Brush");    // i18n
+                    }
                     break;
                 case LINE_TOOL:
-                    drawLine(lineX1, lineY1, lineX2, lineY2, false);
-                    // draw the final line
-                    isDrawingLine = false;
-                    drawLine(lineX1, lineY1, lineX2, lineY2, true);
-                    commitDrawingOperation("Line"); // i18n
+                    if (isDrawingLine) {
+                        drawLine(lineX1, lineY1, lineX2, lineY2, false);
+                        // draw the final line
+                        isDrawingLine = false;
+                        drawLine(lineX1, lineY1, lineX2, lineY2, true);
+                        commitDrawingOperation("Line"); // i18n
+                    }
                     break;
                 default:
                     break;
@@ -896,11 +932,22 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 *
 **/
 
+    private void packModifiedTiles() {
+        for (int i = 0; i < modifiedTiles.size(); i++) {
+            Point p = (Point) modifiedTiles.elementAt(i);
+            packTile(p.x, p.y);
+        }
+    }
+
     private ReversibleTileModifyAction commitDrawingOperation(String name) {
         return commitDrawingOperation(name,true);
     }
 
     private ReversibleTileModifyAction commitDrawingOperation(String name, boolean undoable) {
+        if (undoable && modifiedTiles.isEmpty()) {
+            modifiedPixels.clear();
+            return null;
+        }
         // Undo-stuff
         BookmarkItemNode bookmark = view.createBookmark("");
 
@@ -1045,10 +1092,7 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
             destX = Math.max(0, selectionCanvas.getX() / dim);
             destY = Math.max(0, selectionCanvas.getY() / dim);
 
-            encodeSelection(false);
-            if (view.canUndo()) {
-                view.undo();
-            }
+            maybeApplySelection();
         }
 
         selectionCanvas = new TMSelectionCanvas(ui, canvas, 0, 0, canvas.getCols(), canvas.getRows());
@@ -1379,8 +1423,6 @@ public ReversibleTileModifyAction encodeSelection()
 
     public void rotateSelectionClockwise() {
         TMTileCanvas sp = getSelectionCanvas();
-        sp.rotateRight();
-        sp.redraw();
 
         view.addReversibleAction(
             new ReversibleActionsSelectionAction(
@@ -1389,6 +1431,9 @@ public ReversibleTileModifyAction encodeSelection()
                 ReversibleActionsSelectionAction.ROTATERIGHT_ACTION
             )
         );
+
+        sp.rotateRight();
+        sp.redraw();
     }
 
 /**
@@ -1399,8 +1444,6 @@ public ReversibleTileModifyAction encodeSelection()
 
     public void rotateSelectionCounterClockwise() {
         TMTileCanvas sp = getSelectionCanvas();
-        sp.rotateLeft();
-        sp.redraw();
 
         view.addReversibleAction(
             new ReversibleActionsSelectionAction(
@@ -1409,6 +1452,9 @@ public ReversibleTileModifyAction encodeSelection()
                 ReversibleActionsSelectionAction.ROTATELEFT_ACTION
             )
         );
+
+        sp.rotateLeft();
+        sp.redraw();
     }
 
 /**
