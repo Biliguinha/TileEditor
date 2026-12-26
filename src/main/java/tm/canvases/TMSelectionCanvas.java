@@ -62,6 +62,9 @@ public class TMSelectionCanvas extends TMTileCanvas implements MouseInputListene
         // create buffer to hold tile data
         byte[] selbits = new byte[w * h * canvas.getCodec().getTileSize()];
         // init the canvas
+        this.tileWidth = canvas.getTileWidth();
+        this.tileHeight = canvas.getTileHeight();
+        this.pixdata = new int[Math.max(64, tileWidth * tileHeight)];
         setBits(selbits);
         setGridSize(w, h);
         setCodec(canvas.getCodec());
@@ -71,9 +74,9 @@ public class TMSelectionCanvas extends TMTileCanvas implements MouseInputListene
         }
 
         // copy pixels
-        for (int i=0; i<h*8; i++) {
-            for (int j=0; j<w*8; j++) {
-                setPixel(j, i, canvas.getPixel(j+x1*8, i+y1*8));
+        for (int i = 0; i < h * tileHeight; i++) {
+            for (int j = 0; j < w * tileWidth; j++) {
+                setPixel(j, i, canvas.getPixel(j + x1 * tileWidth, i + y1 * tileHeight));
             }
         }
 
@@ -302,19 +305,21 @@ public class TMSelectionCanvas extends TMTileCanvas implements MouseInputListene
         if (hasMoved()) {
             snapToGrid();
 
-            int dim = getScaledTileDim();
+            int dimW = getScaledTileWidth();
+            int dimH = getScaledTileHeight();
             ui.getSelectedView().addReversibleAction(
                     new ReversibleMoveSelectionAction(
                             this,
-                            oldX / dim,
-                            oldY / dim,
-                            getX() / dim,
-                            getY() / dim
+                            oldX / dimW,
+                            oldY / dimH,
+                            getX() / dimW,
+                            getY() / dimH
                     )
             );
         }
         maybeShowPopup(e);
     }
+
 /**
  *
  * Checks if the selection has been moved
@@ -332,11 +337,11 @@ public class TMSelectionCanvas extends TMTileCanvas implements MouseInputListene
 **/
 
     public void snapToGrid() {
-        int dim = getScaledTileDim();
-        // snap to atomic tile grid
+        int dimW = getScaledTileWidth();
+        int dimH = getScaledTileHeight();
         int x = getX();
         int y = getY();
-        setLocation((x / dim) * dim, (y / dim) * dim); //TODO: fix the snapping
+        setLocation((x / dimW) * dimW, (y / dimH) * dimH);
     }
 
 /**

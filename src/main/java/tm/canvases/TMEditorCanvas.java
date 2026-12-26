@@ -41,7 +41,6 @@ import java.awt.event.*;
 
 public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 
-	
     // custom cursors
     private Cursor zoomCursor;
     private Cursor pickupCursor;
@@ -51,6 +50,10 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
     private TMSelectionCanvas selectionCanvas;
 
     private boolean isSelecting=false;
+    private boolean hasAreaSelection=false;
+    private boolean isFloatingSelecting=false;
+    private boolean isDraggingPromotedSelection=false;
+    private int dragOffsetX=0, dragOffsetY=0;
     private boolean isDrawingLine=false;
     private int selX1, selY1, selX2, selY2;
 
@@ -73,7 +76,25 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
     private int blockWidth=1;
     private int blockHeight=1;
     private boolean rowInterleaved=false;
-	private boolean showBlockGrid=false;
+    private boolean showBlockGrid=false;
+
+    private JPopupMenu popupMenu;
+    private JMenuItem cutPopupItem;
+    private JMenuItem copyPopupItem;
+    private JMenuItem pastePopupItem;
+    private JMenuItem clearPopupItem;
+    private JMenuItem selectAllPopupItem;
+    private JMenuItem mirrorPopupItem;
+    private JMenuItem flipPopupItem;
+    private JMenuItem rotateRightPopupItem;
+    private JMenuItem rotateLeftPopupItem;
+    private JMenuItem shiftLeftPopupItem;
+    private JMenuItem shiftRightPopupItem;
+    private JMenuItem shiftUpPopupItem;
+    private JMenuItem shiftDownPopupItem;
+    private JMenuItem stretchPopupItem;
+    private JMenuItem hexEditorPopupItem;
+    private int popupTileOffset = 0;
 
 /**
 *
@@ -94,9 +115,8 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
         zoomCursor = Toolkit.getDefaultToolkit().createCustomCursor(new ImageIcon(cl.getResource("icons/ZoomCursor24.gif")).getImage(), new Point(8,7), "Zoom");
         pickupCursor = Toolkit.getDefaultToolkit().createCustomCursor(new ImageIcon(cl.getResource("icons/DropperCursor24.gif")).getImage(), new Point(6,19), "Dropper");
         brushCursor = Toolkit.getDefaultToolkit().createCustomCursor(new ImageIcon(cl.getResource("icons/BrushCursor24.gif")).getImage(), new Point(5,19), "Brush");
-		fillCursor = Toolkit.getDefaultToolkit().createCustomCursor(new ImageIcon(cl.getResource("icons/FillCursor24.gif")).getImage(), new Point(5,16), "Fill");
-		
-
+        fillCursor = Toolkit.getDefaultToolkit().createCustomCursor(new ImageIcon(cl.getResource("icons/FillCursor24.gif")).getImage(), new Point(5,16), "Fill");
+        initPopupMenu();
     }
 
 /**
@@ -106,11 +126,10 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     public void paintComponent(Graphics g) {
-		super.paintComponent(g);
+        super.paintComponent(g);
         drawBlockGrid(g);
         drawIntermediateSelection(g);
-	}
-	
+    }
 
 /**
 *
@@ -126,12 +145,12 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
             int blockCols = cols / blockWidth;
             if ((cols % blockWidth) != 0) blockCols++;
             // draw horizontal lines
-            for (int i=1; i<blockRows; i++) {
-                g.fillRect(0, (int)(i*scale*blockHeight*8), getWidth(), 2);
+            for (int i = 1; i < blockRows; i++) {
+                g.fillRect(0, (int)(i * scale * blockHeight * tileHeight), getWidth(), 2);
             }
             // draw vertical lines
-            for (int i=1; i<blockCols; i++) {
-                g.fillRect((int)(i*scale*blockWidth*8), 0, 2, getHeight());
+            for (int i = 1; i < blockCols; i++) {
+                g.fillRect((int)(i * scale * blockWidth * tileWidth), 0, 2, getHeight());
             }
         }
     }
@@ -143,22 +162,23 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     private void drawIntermediateSelection(Graphics g) {
-        if (isSelecting) {
-            int x1 = selX1;
-            int x2 = selX2;
-            int y1 = selY1;
-            int y2 = selY2;
-            if (x1 > x2) {
-                x1 = selX2;
-                x2 = selX1;
-            }
-            if (y1 > y2) {
-                y1 = selY2;
-                y2 = selY1;
-            }
-            int dim = getScaledTileDim();
+        if (isSelecting || hasAreaSelection) {
+            int x1 = Math.min(selX1, selX2);
+            int x2 = Math.max(selX1, selX2);
+            int y1 = Math.min(selY1, selY2);
+            int y2 = Math.max(selY1, selY2);
+            int dimW = getScaledTileWidth();
+            int dimH = getScaledTileHeight();
             g.setColor(Color.white);
-            g.drawRect(x1*dim, y1*dim, (x2-x1+1)*dim-1, (y2-y1+1)*dim-1);
+            g.drawRect(x1 * dimW, y1 * dimH, (x2 - x1 + 1) * dimW - 1, (y2 - y1 + 1) * dimH - 1);
+        }
+    }
+
+    public void clearAreaSelection() {
+        if (hasAreaSelection || isSelecting) {
+            hasAreaSelection = false;
+            isSelecting = false;
+            repaint();
         }
     }
 
@@ -185,6 +205,12 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
     public void mouseEntered(MouseEvent e) {
         setToolTipText("");
         TMTools.ToolType tool = ui.getToolType();
+
+        // Limpa seleção de área se o usuário mudou para outra ferramenta que não usa seleção
+        if (hasAreaSelection && !tool.equals(TMTools.ToolType.SELECT_TOOL) && !tool.equals(TMTools.ToolType.MOVE_TOOL)) {
+            clearAreaSelection();
+        }
+
         if (tool.equals(TMTools.ToolType.SELECT_TOOL)) {
             setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
         }
@@ -207,7 +233,7 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
             setCursor(brushCursor);
         }
         else if (tool.equals(TMTools.ToolType.MOVE_TOOL)) {
-            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
         }
     }
 
@@ -228,34 +254,53 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     public void mousePressed(MouseEvent e) {
+        TMTools.ToolType tool = ui.getToolType();
+
+        // Na ferramenta de Zoom, botão direito diminui o zoom e NÃO abre menu de contexto
+        if (tool == TMTools.ToolType.ZOOM_TOOL) {
+            if (SwingUtilities.isLeftMouseButton(e)) {
+                ui.doZoomInCommand();
+            }
+            else if (SwingUtilities.isRightMouseButton(e)) {
+                ui.doZoomOutCommand();
+            }
+            return;
+        }
+
+        if (e.isPopupTrigger() || SwingUtilities.isRightMouseButton(e)) {
+            maybeShowCanvasPopup(e);
+            return;
+        }
+
         // disable the keyboard events while a mouse action is in progress
         view.setKeysEnabled(false);
-        //
-//        if (tool != TMUI.SELECT_TOOL) {
-            maybeApplySelection();
-//        }
-        // get the current tool
-        TMTools.ToolType tool = ui.getToolType();
+
+        boolean hadFloatingSelection = hasSelection();
+        maybeApplySelection();
+
         // get pixel coordinate
         int x = (int)(e.getX() / scale);
         int y = (int)(e.getY() / scale);
+        int tileX = x / 8;
+        int tileY = y / 8;
+
+        // Se clicar fora da área selecionada (ou com outra ferramenta), limpa a seleção de área
+        if (hasAreaSelection) {
+            if (tool != TMTools.ToolType.MOVE_TOOL || !isTileInsideAreaSelection(tileX, tileY)) {
+                hasAreaSelection = false;
+                repaint();
+            }
+        }
 
         switch (tool) {
             case SELECT_TOOL:
-                // figure out starting (x,y) tile coords
-                selX1 = x / 8;
-                selY1 = y / 8;
-                //
-                isSelecting = false;
+                selX1 = tileX;
+                selY1 = tileY;
+                selX2 = selX1;
+                selY2 = selY1;
+                isSelecting = true;
+                hasAreaSelection = false;
                 repaint();
-                break;
-            case ZOOM_TOOL:
-                if (e.getButton() == MouseEvent.BUTTON1) {
-                    ui.doZoomInCommand();
-                }
-                else {
-                    ui.doZoomOutCommand();
-                }
                 break;
             case PICKUP_TOOL:
                 // get pixel under cursor
@@ -294,7 +339,6 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                 if (colorDraw != colorFill) {
                     // fill!
                     filledColor = colorFill;
-                    // fillRecursive(x, y);
                     floodFill(x, y);
                     commitDrawingOperation("Flood Fill");   // i18n
                 }
@@ -314,7 +358,22 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                 commitDrawingOperation("Color Replace");    // i18n
                 break;
             case MOVE_TOOL:
-                moveMousePoint = new Point(e.getPoint());
+                if (hasAreaSelection && isTileInsideAreaSelection(tileX, tileY)) {
+                    promoteAreaSelectionToFloating();
+                    isSelecting = false;
+                    isFloatingSelecting = false;
+                    isDraggingPromotedSelection = true;
+                    dragOffsetX = e.getX() - selectionCanvas.getX();
+                    dragOffsetY = e.getY() - selectionCanvas.getY();
+                } else if (!hadFloatingSelection && !hasSelection()) {
+                    selX1 = tileX;
+                    selY1 = tileY;
+                    isSelecting = false;
+                    isFloatingSelecting = false;
+                    isDraggingPromotedSelection = false;
+                    hasAreaSelection = false;
+                    repaint();
+                }
                 break;
         }
     }
@@ -326,8 +385,17 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     public void mouseDragged(MouseEvent e) {
+        // Ignora arrasto com botão direito para não redimensionar seleção ao abrir o menu
+        if (!SwingUtilities.isLeftMouseButton(e)) {
+            return;
+        }
+
         // get the current tool
         TMTools.ToolType tool = ui.getToolType();
+        if (tool == TMTools.ToolType.ZOOM_TOOL) {
+            return;
+        }
+
         // get pixel coordinate
         int x = (int)(e.getX() / scale);
         int y = (int)(e.getY() / scale);
@@ -351,7 +419,6 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                 // update selection
                 selX2 = x / 8;
                 selY2 = y / 8;
-                //
                 repaint();
                 break;
             case BRUSH_TOOL:
@@ -372,32 +439,19 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
                         redraw();
                     }
                 }
-            case MOVE_TOOL:
-                Point p = e.getPoint();
-                int dx = p.x - moveMousePoint.x;
-                int dy = p.y - moveMousePoint.y;
-
-                TMView view = (TMView)ui.getDesktop().getSelectedFrame();
-                JScrollBar hsb = view.getScrollPane().getHorizontalScrollBar();
-                JScrollBar vsb = view.getScrollPane().getVerticalScrollBar();
-                int newXpos = hsb.getValue() + dx;
-                int newYpos = vsb.getValue() + dy;
-
-                if (newXpos < hsb.getMinimum()) newXpos = hsb.getMinimum();
-                else if (newXpos > hsb.getMaximum()) newXpos = hsb.getMaximum();
-                if (newYpos < vsb.getMinimum()) newYpos = vsb.getMinimum();
-                else if (newYpos > vsb.getMaximum()) newYpos = vsb.getMaximum();
-
-                hsb.setValue(newXpos);
-                hsb.revalidate();
-                vsb.setValue(newYpos);
-                vsb.revalidate();
-                view.getScrollPane().revalidate();
-                view.revalidate();
-
-                moveMousePoint = new Point(p);
                 break;
-            default:
+            case MOVE_TOOL:
+                if (isDraggingPromotedSelection && hasSelection()) {
+                    selectionCanvas.setLocation(e.getX() - dragOffsetX, e.getY() - dragOffsetY);
+                    selectionCanvas.snapToGrid();
+                    repaint();
+                } else if (!hasSelection()) {
+                    isSelecting = true;
+                    isFloatingSelecting = true;
+                    selX2 = x / 8;
+                    selY2 = y / 8;
+                    repaint();
+                }
                 break;
         }
 
@@ -417,52 +471,78 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
         // get the current tool
         TMTools.ToolType tool = ui.getToolType();
 
-        switch (tool) {
-            case SELECT_TOOL:
-                if (isSelecting) {
-                    // end selection
-                    isSelecting = false;
-                    if (selX1 > selX2) {
-                        // swap
-                        int temp = selX1;
-                        selX1 = selX2;
-                        selX2 = temp;
-                    }
-                    if (selY1 > selY2) {
-                        // swap
-                        int temp = selY1;
-                        selY1 = selY2;
-                        selY2 = temp;
-                    }
-
-                    makeSelection(selX1, selY1, selX2-selX1+1, selY2-selY1+1);
-
-                    view.addReversibleAction(
-                        new ReversibleNewSelectionAction(selectionCanvas,this)
-                    );
-
-                }
-                else {
-                    // encode selection, if there is one
-                    // TODO: what is this doing here?
-                }
-                if (hasSelection()) {
-                    selectionCanvas.maybeShowPopup(e);
-                }
-                break;
-            case BRUSH_TOOL:
-                commitDrawingOperation("Brush");    // i18n
-                break;
-            case LINE_TOOL:
-                drawLine(lineX1, lineY1, lineX2, lineY2, false);
-                // draw the final line
-                isDrawingLine = false;
-                drawLine(lineX1, lineY1, lineX2, lineY2, true);
-                commitDrawingOperation("Line"); // i18n
-                break;
-            default:
-                break;
+        if (tool == TMTools.ToolType.ZOOM_TOOL) {
+            view.setKeysEnabled(true);
+            return;
         }
+
+        if (SwingUtilities.isLeftMouseButton(e)) {
+            switch (tool) {
+                case SELECT_TOOL:
+                    if (isSelecting) {
+                        isSelecting = false;
+                        if (selX1 > selX2) {
+                            int temp = selX1;
+                            selX1 = selX2;
+                            selX2 = temp;
+                        }
+                        if (selY1 > selY2) {
+                            int temp = selY1;
+                            selY1 = selY2;
+                            selY2 = temp;
+                        }
+                        hasAreaSelection = true;
+                        repaint();
+                    }
+                    break;
+                case MOVE_TOOL:
+                    if (isDraggingPromotedSelection) {
+                        isDraggingPromotedSelection = false;
+                        if (hasSelection()) {
+                            selectionCanvas.snapToGrid();
+                        }
+                    } else if (isFloatingSelecting) {
+                        isSelecting = false;
+                        isFloatingSelecting = false;
+                        if (selX1 > selX2) {
+                            int temp = selX1;
+                            selX1 = selX2;
+                            selX2 = temp;
+                        }
+                        if (selY1 > selY2) {
+                            int temp = selY1;
+                            selY1 = selY2;
+                            selY2 = temp;
+                        }
+
+                        makeSelection(selX1, selY1, selX2 - selX1 + 1, selY2 - selY1 + 1);
+
+                        view.addReversibleAction(
+                            new ReversibleNewSelectionAction(selectionCanvas, this)
+                        );
+                    }
+                    break;
+                case BRUSH_TOOL:
+                    commitDrawingOperation("Brush");    // i18n
+                    break;
+                case LINE_TOOL:
+                    drawLine(lineX1, lineY1, lineX2, lineY2, false);
+                    // draw the final line
+                    isDrawingLine = false;
+                    drawLine(lineX1, lineY1, lineX2, lineY2, true);
+                    commitDrawingOperation("Line"); // i18n
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        if (hasSelection() && e.isPopupTrigger()) {
+            selectionCanvas.maybeShowPopup(e);
+        } else {
+            maybeShowCanvasPopup(e);
+        }
+
         // enabled keyboard events again
         view.setKeysEnabled(true);
     }
@@ -491,6 +571,113 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
         currentCol = e.getX() / getScaledTileDim();
         currentRow = e.getY() / getScaledTileDim();
         ui.refreshStatusBar();
+    }
+
+    private void initPopupMenu() {
+        popupMenu = new JPopupMenu();
+
+        cutPopupItem = new JMenuItem(ui.xlate("Cut"));
+        cutPopupItem.addActionListener(e -> ui.doCutCommand());
+        popupMenu.add(cutPopupItem);
+
+        copyPopupItem = new JMenuItem(ui.xlate("Copy"));
+        copyPopupItem.addActionListener(e -> ui.doCopyCommand());
+        popupMenu.add(copyPopupItem);
+
+        pastePopupItem = new JMenuItem(ui.xlate("Paste"));
+        pastePopupItem.addActionListener(e -> ui.doPasteCommand());
+        popupMenu.add(pastePopupItem);
+
+        clearPopupItem = new JMenuItem(ui.xlate("Clear"));
+        clearPopupItem.addActionListener(e -> ui.doClearCommand());
+        popupMenu.add(clearPopupItem);
+
+        selectAllPopupItem = new JMenuItem(ui.xlate("Select_All"));
+        selectAllPopupItem.addActionListener(e -> ui.doSelectAllCommand());
+        popupMenu.add(selectAllPopupItem);
+
+        popupMenu.addSeparator();
+
+        mirrorPopupItem = new JMenuItem(ui.xlate("Mirror"));
+        mirrorPopupItem.addActionListener(e -> ui.doMirrorCommand());
+        popupMenu.add(mirrorPopupItem);
+
+        flipPopupItem = new JMenuItem(ui.xlate("Flip"));
+        flipPopupItem.addActionListener(e -> ui.doFlipCommand());
+        popupMenu.add(flipPopupItem);
+
+        popupMenu.addSeparator();
+
+        rotateRightPopupItem = new JMenuItem(ui.xlate("Rotate_Right"));
+        rotateRightPopupItem.addActionListener(e -> ui.doRotateRightCommand());
+        popupMenu.add(rotateRightPopupItem);
+
+        rotateLeftPopupItem = new JMenuItem(ui.xlate("Rotate_Left"));
+        rotateLeftPopupItem.addActionListener(e -> ui.doRotateLeftCommand());
+        popupMenu.add(rotateLeftPopupItem);
+
+        popupMenu.addSeparator();
+
+        shiftLeftPopupItem = new JMenuItem(ui.xlate("Shift_Left"));
+        shiftLeftPopupItem.addActionListener(e -> ui.doShiftLeftCommand());
+        popupMenu.add(shiftLeftPopupItem);
+
+        shiftRightPopupItem = new JMenuItem(ui.xlate("Shift_Right"));
+        shiftRightPopupItem.addActionListener(e -> ui.doShiftRightCommand());
+        popupMenu.add(shiftRightPopupItem);
+
+        shiftUpPopupItem = new JMenuItem(ui.xlate("Shift_Up"));
+        shiftUpPopupItem.addActionListener(e -> ui.doShiftUpCommand());
+        popupMenu.add(shiftUpPopupItem);
+
+        shiftDownPopupItem = new JMenuItem(ui.xlate("Shift_Down"));
+        shiftDownPopupItem.addActionListener(e -> ui.doShiftDownCommand());
+        popupMenu.add(shiftDownPopupItem);
+
+        popupMenu.addSeparator();
+
+        stretchPopupItem = new JMenuItem(ui.xlate("Stretch"));
+        stretchPopupItem.addActionListener(e -> ui.doStretchCommand());
+        popupMenu.add(stretchPopupItem);
+
+        popupMenu.addSeparator();
+        hexEditorPopupItem = new JMenuItem("Hex Editor");
+        hexEditorPopupItem.addActionListener(e -> {
+            ui.doHexEditorCommand(popupTileOffset);
+        });
+        popupMenu.add(hexEditorPopupItem);
+    }
+
+    private boolean isTileInsideAreaSelection(int tileX, int tileY) {
+        if (!hasAreaSelection) return false;
+        int x1 = Math.min(selX1, selX2);
+        int x2 = Math.max(selX1, selX2);
+        int y1 = Math.min(selY1, selY2);
+        int y2 = Math.max(selY1, selY2);
+        return (tileX >= x1 && tileX <= x2 && tileY >= y1 && tileY <= y2);
+    }
+
+    private void maybeShowCanvasPopup(MouseEvent e) {
+        if (!e.isPopupTrigger()) return;
+        if (ui.getToolType() == TMTools.ToolType.ZOOM_TOOL) return;
+
+        int tileX = (int)(e.getX() / scale) / 8;
+        int tileY = (int)(e.getY() / scale) / 8;
+
+        // Só abre dentro da seleção quando houver uma área marcada (ou em qualquer lugar se não houver seleção)
+        if (hasAreaSelection && !isTileInsideAreaSelection(tileX, tileY)) {
+            return;
+        }
+
+        boolean hasSel = hasAreaSelection || hasSelection();
+        cutPopupItem.setEnabled(hasSel);
+        copyPopupItem.setEnabled(hasSel);
+        clearPopupItem.setEnabled(hasSel);
+        pastePopupItem.setEnabled(ui.hasCopiedSelection());
+        stretchPopupItem.setEnabled(hasSel);
+
+        popupTileOffset = getOffsetAtPoint(e.getX(), e.getY());
+        popupMenu.show(e.getComponent(), e.getX(), e.getY());
     }
 
 /**
@@ -677,12 +864,12 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     public void copyTilePixelsToBuffer(int x, int y, int[] buf, int ofs) {
-        int pixOfs = (y * 8 * canvasWidth) + (x * 8);
-        for (int i=0; i<8; i++) {
-            for (int j=0; j<8; j++) {
+        int pixOfs = (y * tileHeight * canvasWidth) + (x * tileWidth);
+        for (int i = 0; i < tileHeight; i++) {
+            for (int j = 0; j < tileWidth; j++) {
                 buf[ofs++] = pixels[pixOfs++];
             }
-            pixOfs += canvasWidth - 8;
+            pixOfs += canvasWidth - tileWidth;
         }
     }
 
@@ -693,12 +880,12 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     public void copyBufferToTilePixels(int x, int y, int[] buf, int ofs) {
-        int pixOfs = (y * 8 * canvasWidth) + (x * 8);
-        for (int i=0; i<8; i++) {
-            for (int j=0; j<8; j++) {
+        int pixOfs = (y * tileHeight * canvasWidth) + (x * tileWidth);
+        for (int i = 0; i < tileHeight; i++) {
+            for (int j = 0; j < tileWidth; j++) {
                 pixels[pixOfs++] = buf[ofs++];
             }
-            pixOfs += canvasWidth - 8;
+            pixOfs += canvasWidth - tileWidth;
         }
     }
 
@@ -777,7 +964,12 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     public TMSelectionCanvas copySelection() {
-        if (!hasSelection()) {
+        if (hasAreaSelection) {
+            int w = selX2 - selX1 + 1;
+            int h = selY2 - selY1 + 1;
+            return new TMSelectionCanvas(ui, this, selX1, selY1, w, h);
+        }
+        else if (!hasSelection()) {
             return new TMSelectionCanvas(ui, this, 0, 0, cols, rows);
         }
         else {
@@ -785,15 +977,25 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
         }
     }
 
-/**
-*
-* Cuts the current selection.
-*
-**/
-
     public TMSelectionCanvas cutSelection() {
-        if (!hasSelection()) {
+        if (!hasAreaSelection && !hasSelection()) {
             selectAll();
+        }
+
+        if (hasAreaSelection) {
+            int w = selX2 - selX1 + 1;
+            int h = selY2 - selY1 + 1;
+            TMSelectionCanvas copied = new TMSelectionCanvas(ui, this, selX1, selY1, w, h);
+
+            for (int i = selY1; i <= selY2; i++) {
+                for (int j = selX1; j <= selX2; j++) {
+                    tileModified(j, i);
+                }
+            }
+            setBlankPixels(ui.getBGColor(), selX1, selY1, selX2 + 1, selY2 + 1);
+            commitDrawingOperation("Cut", true);
+            repaint();
+            return copied;
         }
 
         view.addReversibleAction(
@@ -808,17 +1010,66 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
         return new TMSelectionCanvas(ui, selectionCanvas, 0, 0, selectionCanvas.getCols(), selectionCanvas.getRows());
     }
 
-/**
-*
-* Pastes the contents of the given canvas onto the selection canvas.
-*
-**/
+    public void clearSelection() {
+        if (hasAreaSelection) {
+            for (int i = selY1; i <= selY2; i++) {
+                for (int j = selX1; j <= selX2; j++) {
+                    tileModified(j, i);
+                }
+            }
+            setBlankPixels(ui.getBGColor(), selX1, selY1, selX2 + 1, selY2 + 1);
+            commitDrawingOperation("Clear", true);
+            repaint();
+            return;
+        }
+
+        if (hasSelection()) {
+            view.addReversibleAction(
+                new ReversibleClearAction(selectionCanvas, this)
+            );
+            remove(selectionCanvas);
+            repaint();
+        }
+    }
 
     public void paste(TMSelectionCanvas canvas) {
-        maybeApplySelection();
+        int destX = 0;
+        int destY = 0;
+
+        if (hasAreaSelection) {
+            destX = Math.max(0, selX1);
+            destY = Math.max(0, selY1);
+        }
+        else if (hasSelection()) {
+            int dim = getScaledTileDim();
+            destX = Math.max(0, selectionCanvas.getX() / dim);
+            destY = Math.max(0, selectionCanvas.getY() / dim);
+
+            encodeSelection(false);
+            if (view.canUndo()) {
+                view.undo();
+            }
+        }
 
         selectionCanvas = new TMSelectionCanvas(ui, canvas, 0, 0, canvas.getCols(), canvas.getRows());
-        view.addReversibleAction(new ReversiblePasteSelectionAction(selectionCanvas, this));
+        add(selectionCanvas);
+        selectionCanvas.setScale(scale);
+        int dim = getScaledTileDim();
+        selectionCanvas.setLocation(destX * dim, destY * dim);
+
+        encodeSelectionWithLabel(true, "Paste");
+        repaint();
+    }
+
+    public void selectAll() {
+        maybeApplySelection();
+        selX1 = 0;
+        selY1 = 0;
+        selX2 = cols - 1;
+        selY2 = rows - 1;
+        isSelecting = false;
+        hasAreaSelection = true;
+        repaint();
     }
 
 /**
@@ -847,8 +1098,8 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
  * Recreates the spcified selection
  *
  **/
-    public void makeSelection(TMSelectionCanvas selection)
-    {
+    public void makeSelection(TMSelectionCanvas selection) {
+        hasAreaSelection = false;
         selectionCanvas = selection;
         int dim = selectionCanvas.getScaledTileDim();
         int x1 = selectionCanvas.getX() / dim;
@@ -867,6 +1118,7 @@ public class TMEditorCanvas extends TMTileCanvas implements MouseInputListener {
 **/
 
     public void makeSelection(int x1, int y1, int w, int h) {
+        hasAreaSelection = false;
         selectionCanvas = new TMSelectionCanvas(ui, this, x1, y1, w, h);
         showSelection(selectionCanvas, x1, y1);
 
@@ -900,12 +1152,15 @@ public ReversibleTileModifyAction encodeSelection()
 }
 
     public ReversibleTileModifyAction encodeSelection(boolean userCanUndo) {
+        return encodeSelectionWithLabel(userCanUndo, "Encode Selection");
+    }
+
+    public ReversibleTileModifyAction encodeSelectionWithLabel(boolean userCanUndo, String actionLabel) {
         int srcx = 0;
         int srcy = 0;
         int destx = selectionCanvas.getX() / getScaledTileDim();
         int desty = selectionCanvas.getY() / getScaledTileDim();
 
-        // bounds check
         if (destx < 0) {
             srcx = -destx;
             destx = 0;
@@ -915,7 +1170,6 @@ public ReversibleTileModifyAction encodeSelection()
             desty = 0;
         }
 
-        // calculate width and height of tile grid to encode
         int w = selectionCanvas.getCols() - srcx;
         int h = selectionCanvas.getRows() - srcy;
         if (destx + w > cols) {
@@ -925,19 +1179,16 @@ public ReversibleTileModifyAction encodeSelection()
             h = rows - desty;
         }
 
-        // Undo-stuff
         for (int i=0; i<h; i++) {
             for (int j=0; j<w; j++) {
                 tileModified(destx+j, desty+i);
             }
         }
 
-        //
         int srcColor;
         int srcBPP = selectionCanvas.getCodec().getBitsPerPixel();
         int destBPP = codec.getBitsPerPixel();
 
-        // the following variables are only valid when src and/or dest are palettized
         TMPalette srcPalette = selectionCanvas.getPalette();
         int colorCount = codec.getColorCount();
         int colorIndex = palIndex * colorCount;
@@ -945,37 +1196,35 @@ public ReversibleTileModifyAction encodeSelection()
         int srcColorCount = selectionCanvas.getCodec().getColorCount();
         int srcColorIndex = srcPalIndex * srcColorCount;
 
-        // copy tiles from selection canvas
         for (int i=0; i<h; i++) {
             for (int j=0; j<w; j++) {
-                // copy pixels for one tile. 4 cases:
-                // 1. palettized to palettized. map indices from source to dest. (or closest match?)
-                // 2. palettized to non-palettized. Map indices to RGB values.
-                // 3. non-palettized to palettized. Find closest entry match in palette.
-                // 4. non-palettized to non-palettized. Copy RGB values unchanged.
                 if ((srcBPP <= 8) && (destBPP <= 8)) {
-                    // 1. palettized to palettized
                     for (int p=0; p<8; p++) {
                         for (int q=0; q<8; q++) {
-                            srcColor = srcPalette.indexOf(srcColorIndex, selectionCanvas.getPixel((srcx+j)*8+q, (srcy+i)*8+p));
-                            setPixel((destx+j)*8+q, (desty+i)*8+p, palette.getEntryRGB(colorIndex + srcColor));
-                            // To find best match: use these lines instead
-                            // srcColor = selectionCanvas.getPixel((srcx+j)*8+q, (srcy+i)*8+p));
-                            // setPixel((destx+j)*8+q, (desty+i)*8+p, palette.closestMatchingEntryRGB(colorIndex, colorCount, srcColor));
+                            int pixelRGB = selectionCanvas.getPixel((srcx+j)*8+q, (srcy+i)*8+p);
+                            srcColor = srcPalette.indexOf(srcColorIndex, pixelRGB);
+                            if (srcColor >= 0 && (colorIndex + srcColor) < palette.getSize()) {
+                                setPixel((destx+j)*8+q, (desty+i)*8+p, palette.getEntryRGB(colorIndex + srcColor));
+                            } else {
+                                setPixel((destx+j)*8+q, (desty+i)*8+p, palette.closestMatchingEntryRGB(colorIndex, colorCount, pixelRGB));
+                            }
                         }
                     }
                 }
                 else if (srcBPP <= 8) {
-                    // 2. palettized to non-palettized
                     for (int p=0; p<8; p++) {
                         for (int q=0; q<8; q++) {
-                            srcColor = srcPalette.indexOf(srcColorIndex, selectionCanvas.getPixel((srcx+j)*8+q, (srcy+i)*8+p));
-                            setPixel((destx+j)*8+q, (desty+i)*8+p, srcPalette.getEntryRGB(srcColor));
+                            int pixelRGB = selectionCanvas.getPixel((srcx+j)*8+q, (srcy+i)*8+p);
+                            srcColor = srcPalette.indexOf(srcColorIndex, pixelRGB);
+                            if (srcColor >= 0 && srcColor < srcPalette.getSize()) {
+                                setPixel((destx+j)*8+q, (desty+i)*8+p, srcPalette.getEntryRGB(srcColor));
+                            } else {
+                                setPixel((destx+j)*8+q, (desty+i)*8+p, pixelRGB);
+                            }
                         }
                     }
                 }
                 else if (destBPP <= 8) {
-                    // 3. non-palettized to palettized
                     for (int p=0; p<8; p++) {
                         for (int q=0; q<8; q++) {
                             srcColor = selectionCanvas.getPixel((srcx+j)*8+q, (srcy+i)*8+p);
@@ -984,7 +1233,6 @@ public ReversibleTileModifyAction encodeSelection()
                     }
                 }
                 else {
-                    // 4. non-palettized to non-palettized
                     for (int p=0; p<8; p++) {
                         for (int q=0; q<8; q++) {
                             srcColor = selectionCanvas.getPixel((srcx+j)*8+q, (srcy+i)*8+p);
@@ -995,11 +1243,8 @@ public ReversibleTileModifyAction encodeSelection()
             }
         }
 
-        ReversibleTileModifyAction modifiedTiles = commitDrawingOperation("Encode Selection", userCanUndo);
-
-        // remove the selection
+        ReversibleTileModifyAction modifiedTiles = commitDrawingOperation(actionLabel, userCanUndo);
         remove(selectionCanvas);
-
         return modifiedTiles;
     }
 
@@ -1026,8 +1271,24 @@ public ReversibleTileModifyAction encodeSelection()
 *
 **/
 
+    private void promoteAreaSelectionToFloating() {
+        if (!hasAreaSelection) return;
+        int x1 = Math.min(selX1, selX2);
+        int x2 = Math.max(selX1, selX2);
+        int y1 = Math.min(selY1, selY2);
+        int y2 = Math.max(selY1, selY2);
+        makeSelection(x1, y1, x2 - x1 + 1, y2 - y1 + 1);
+        view.addReversibleAction(
+            new ReversibleNewSelectionAction(selectionCanvas, this)
+        );
+    }
+
     public TMTileCanvas getSelectionCanvas() {
         if (hasSelection()) {
+            return selectionCanvas;
+        }
+        else if (hasAreaSelection) {
+            promoteAreaSelectionToFloating();
             return selectionCanvas;
         }
         else {
@@ -1043,21 +1304,6 @@ public ReversibleTileModifyAction encodeSelection()
 
     private int getDrawColor(int button) {
         return (button == MouseEvent.BUTTON1) ? ui.getFGColor() : ui.getBGColor();
-    }
-
-/**
-*
-* Clears the current selection.
-*
-**/
-
-    public void clearSelection() {
-        view.addReversibleAction(
-            new ReversibleClearAction(selectionCanvas,this)
-        );
-
-        remove(selectionCanvas);
-        repaint();
     }
 
 /**
@@ -1143,7 +1389,6 @@ public ReversibleTileModifyAction encodeSelection()
                 ReversibleActionsSelectionAction.ROTATERIGHT_ACTION
             )
         );
-
     }
 
 /**
@@ -1248,20 +1493,6 @@ public ReversibleTileModifyAction encodeSelection()
 
         sp.shiftDown();
         sp.redraw();
-    }
-
-/**
-*
-* Selects all tiles.
-*
-**/
-
-    public void selectAll() {
-        maybeApplySelection();
-        makeSelection(0, 0, cols, rows);
-        view.addReversibleAction(
-                new ReversibleNewSelectionAction(selectionCanvas,this)
-        );
     }
 
 /**
@@ -1435,7 +1666,7 @@ public ReversibleTileModifyAction encodeSelection()
 
     protected int getTileBitsOffset(int x, int y) {
         int blockRowSize = blockHeight * getRowSize();
-        int blockLineSize = blockWidth * codec.getTileSize();
+        int blockLineSize = blockWidth * getEffectiveTileSize();
         int blockSize = blockHeight * blockLineSize;
 
         // point relOfs to beginning of relevant block data
@@ -1472,7 +1703,7 @@ public ReversibleTileModifyAction encodeSelection()
         // range check
         int limit = 0;
         if (mode == TileCodec.MODE_1D) {
-            limit = bits.length - codec.getTileSize();
+            limit = bits.length - getEffectiveTileSize();
         }
         else {
             limit = bits.length - getRowIncrement();
@@ -1560,6 +1791,23 @@ public ReversibleTileModifyAction encodeSelection()
 
     public boolean getRowInterleaveBlocks() {
         return rowInterleaved;
+    }
+
+    public int getOffsetAtPoint(int x, int y) {
+        int tileX = Math.max(0, Math.min((int)(x / scale) / tileWidth, cols - 1));
+        int tileY = Math.max(0, Math.min((int)(y / scale) / tileHeight, rows - 1));
+
+        int exactOffset = getTileBitsOffset(tileX, tileY);
+        if (exactOffset >= 0) {
+            return exactOffset;
+        }
+        return Math.max(0, offset);
+    }
+
+    @Override
+    public void setTileDimensions(int w, int h) {
+        this.tempPixels = new int[Math.max(1, w) * Math.max(1, h)];
+        super.setTileDimensions(w, h);
     }
 
 }

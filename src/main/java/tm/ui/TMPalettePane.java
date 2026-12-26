@@ -294,8 +294,7 @@ public class TMPalettePane extends JPanel implements MouseInputListener {
                 }
 
                 // redraw stuff
-                view.getEditorCanvas().unpackPixels();
-                view.getEditorCanvas().redraw();
+                ui.syncPaletteToAllViews(palette, view.getPalIndex());
                 repaint();
             }
         }
@@ -346,7 +345,7 @@ public class TMPalettePane extends JPanel implements MouseInputListener {
         int pi = view.getPalIndex();
         pi = (pi == 0) ? view.getPalIndexMaximum() : pi-1;
         view.mapDrawColorsToPalIndex(pi);
-        view.setPalIndex(pi);
+        ui.setPalIndex(pi);
         viewSelected(view);
         //
         view.setKeysEnabled(true);
@@ -365,7 +364,7 @@ public class TMPalettePane extends JPanel implements MouseInputListener {
         int pi = view.getPalIndex();
         pi = (pi == view.getPalIndexMaximum()) ? 0 : pi+1;
         view.mapDrawColorsToPalIndex(pi);
-        view.setPalIndex(pi);
+        ui.setPalIndex(pi);
         viewSelected(view);
         //
         view.setKeysEnabled(true);
@@ -429,7 +428,7 @@ public class TMPalettePane extends JPanel implements MouseInputListener {
         palette = new TMPalette("ID", data, newOffset, size, codec, endianness, copy, modified);
 
         // set the new palette
-        view.setPalette(palette);
+        ui.syncPaletteToAllViews(palette, view.getPalIndex());
         viewSelected(view);
         ui.refreshStatusBar();
         //

@@ -74,6 +74,15 @@ public class TMUI extends JFrame {
 
 	private TMSelectionCanvas copiedSelection = null;
 
+	// Paginação da área central (2 arquivos lado a lado por página)
+	private java.util.List<TMView> openViews = new ArrayList<>();
+	private int currentDesktopPage = 0;
+	private static final int VIEWS_PER_PAGE = 2;
+	private JScrollPane desktopScrollPane;
+	private ToolButton prevDesktopPageButton = new ToolButton("<");
+	private ToolButton nextDesktopPageButton = new ToolButton(">");
+	private JLabel desktopPageLabel = new JLabel(" 1/1 ");
+
 	// UI components
 	private mxScrollableDesktop desktop = new mxScrollableDesktop();
 	private TMStatusBar statusBar = new TMStatusBar();
@@ -87,6 +96,7 @@ public class TMUI extends JFrame {
 	private JPanel toolBarPane = new JPanel(); // the program toolbars
 	private JPanel bottomPane = new JPanel(); // palette and statusbar
 	private TMPalettePane palettePane;
+    private TMHexEditorDialog hexEditorDialog;
 
 	// file choosers
 	private TMApprovedFileOpenChooser fileOpenChooser = new TMApprovedFileOpenChooser();
@@ -240,6 +250,7 @@ public class TMUI extends JFrame {
 	private JMenu blockSizeMenu = new JMenu("Block Size");
 	private JCheckBoxMenuItem sizeBlockToCanvasMenuItem = new JCheckBoxMenuItem("Full Canvas");
 	private JMenuItem customBlockSizeMenuItem = new JMenuItem("Custom...");
+    private JMenuItem customTileSizeMenuItem = new JMenuItem("Tile Size...");
 	private JRadioButtonMenuItem rowInterleaveBlocksMenuItem = new JRadioButtonMenuItem("Row-interleave Blocks");
 	private JMenu modeMenu = new JMenu("Mode");
 	private JRadioButtonMenuItem _1DimensionalMenuItem = new JRadioButtonMenuItem("1-Dimensional");
@@ -253,7 +264,6 @@ public class TMUI extends JFrame {
 	private JMenuItem goToAgainMenuItem = new JMenuItem("Go To Again");
 	private JMenuItem addToBookmarksMenuItem = new JMenuItem("Add To Bookmarks...");
 	private JMenuItem organizeBookmarksMenuItem = new JMenuItem("Organize Bookmarks...");
-	// private JMenuItem saveBookmarksMenuItem = new JMenuItem("Save Bookmarks");
 	// Palette menu
 	private JMenu paletteMenu = new JMenu("Palette");
 	private JMenuItem editColorsMenuItem = new JMenuItem("Edit Color");
@@ -269,9 +279,6 @@ public class TMUI extends JFrame {
 	private JMenuItem importExternalPaletteMenuItem = new JMenuItem("Another File...");
 	private JMenuItem addToPalettesMenuItem = new JMenuItem("Add To Palettes...");
 	private JMenuItem organizePalettesMenuItem = new JMenuItem("Organize Palettes...");
-	// private JMenuItem savePalettesMenuItem = new JMenuItem("Save Palettes");
-	// private JMenuItem exportPaletteMenuItem = new JMenuItem("Export..."); // tpl,
-	// c, asm, java?
 	// Window menu
 	private JMenu windowMenu = new JMenu("Window");
 	private JMenuItem newWindowMenuItem = new JMenuItem("New Window");
@@ -281,12 +288,9 @@ public class TMUI extends JFrame {
 	// Help menu
 	private JMenu helpMenu = new JMenu("Help");
 	private JMenuItem helpTopicsMenuItem = new JMenuItem("Help Topics");
-	// private JMenuItem tipMenuItem = new JMenuItem("Tip of the Millennium..."); //
-	// Still say no to drugs, okay?
 	private JMenuItem aboutMenuItem = new JMenuItem("About Tile Molester...");
 
 	// button groups
-	//private ButtonGroup toolButtonGroup = new ButtonGroup();
 	private ButtonGroup colorCodecButtonGroup = new ButtonGroup();
 	private ButtonGroup tileCodecButtonGroup = new ButtonGroup();
 	private ButtonGroup paletteButtonGroup = new ButtonGroup();
@@ -337,11 +341,9 @@ public class TMUI extends JFrame {
 			System.exit(0);
 		}
 
-		
 		setLocale(locale);
 		Locale.setDefault(locale);
 		JComponent.setDefaultLocale(this.locale);
-		// separator.setForeground(Color.decode("#292929"));
 
 		// File menu
 		fileMenu.setText(xlate("File"));
@@ -491,7 +493,6 @@ public class TMUI extends JFrame {
 		// create dialogs.
 		goToDialog = new TMGoToDialog(this, xl);
 		newFileDialog = new TMNewFileDialog(this, xl);
-		// customCodecDialog = new TMCustomCodecDialog(this, "Custom Codec", true, xl);
 		stretchDialog = new TMStretchDialog(this, xl);
 		canvasSizeDialog = new TMCanvasSizeDialog(this, xl);
 		blockSizeDialog = new TMBlockSizeDialog(this, xl);
@@ -522,12 +523,19 @@ public class TMUI extends JFrame {
 		toolBarPane.add(navBar);
 		pane.add(toolBarPane, BorderLayout.NORTH);
 
-		// desktop
-		pane.add(new JScrollPane(desktop), BorderLayout.CENTER);
+		// desktop com reajuste automático de Tile ao redimensionar a janela
+		desktopScrollPane = new JScrollPane(desktop);
+		desktopScrollPane.getViewport().addComponentListener(new ComponentAdapter() {
+			public void componentResized(ComponentEvent e) {
+				if (!openViews.isEmpty()) {
+					updateDesktopPagination();
+				}
+			}
+		});
+		pane.add(desktopScrollPane, BorderLayout.CENTER);
 
 		// palette pane & statusbar
 		palettePane = new TMPalettePane(this);
-		// statusBar.setBorder(new BevelBorder(BevelBorder.LOWERED));
 		bottomPane.setLayout(new BorderLayout());
 		bottomPane.add(palettePane, BorderLayout.CENTER);
 		bottomPane.add(statusBar, BorderLayout.SOUTH);
@@ -537,7 +545,6 @@ public class TMUI extends JFrame {
 		// tool palettes
 		initToolPalette();
 		initSelectionToolBar();
-		//barPane.setLayout(new GridLayout(1, 2));
 
 		barPane.add(selectionToolBar);
 		barPane.add(toolPalette);
@@ -584,14 +591,6 @@ public class TMUI extends JFrame {
 			public void windowClosing(WindowEvent e) {
 				doExitCommand();
 			}
-
-			public void windowActivated(WindowEvent e) {
-				setExtendedState(JFrame.NORMAL); // Hacky way to make it not run in full screen by default
-				// HACK to fix the GUI after running FCEU in fullscreen mode
-				// int state = getExtendedState();
-				// setExtendedState(JFrame.ICONIFIED);
-				// setExtendedState(state);
-			}
 		});
 
 		// Center the frame
@@ -605,7 +604,6 @@ public class TMUI extends JFrame {
 				(screenSize.height - finalHeight) / 2,
 				finalWidth,
 				finalHeight);
-
 
 		// MDI menus and such shouldn't be shown until file loaded.
 		disableMDIStuff();
@@ -622,12 +620,6 @@ public class TMUI extends JFrame {
 
 	static class CButtonUI extends ButtonUI {
 
-		/*
-		 * private static final CButtonUI buttonUI = new CButtonUI();
-		 * 
-		 * ModifButtonUI() { }
-		 */
-
 		public static ComponentUI createUI(JComponent c) {
 			return new CButtonUI();
 		}
@@ -643,8 +635,6 @@ public class TMUI extends JFrame {
 	 **/
 
 	private void initToolBar() {
-		// toolBar.setBorder(null);
-
 		// New
 		newButton.setToolTipText(newMenuItem.getText());
 		newButton.setFocusable(false);
@@ -807,8 +797,6 @@ public class TMUI extends JFrame {
 	 **/
 
 	public void initNavBar() {
-		// navBar.setBorder(null);
-
 		navBar.addSeparator();
 
 		// Page Back
@@ -891,7 +879,31 @@ public class TMUI extends JFrame {
 					}
 				});
 		navBar.add(plusByteButton);
-		//
+
+		// Paginação entre janelas de arquivos abertos (2 por página)
+		navBar.addSeparator();
+
+		prevDesktopPageButton.setToolTipText("Página anterior de arquivos");
+		prevDesktopPageButton.setFocusable(false);
+		prevDesktopPageButton.addActionListener(e -> {
+			if (currentDesktopPage > 0) {
+				currentDesktopPage--;
+				updateDesktopPagination();
+			}
+		});
+		navBar.add(prevDesktopPageButton);
+
+		desktopPageLabel.setFocusable(false);
+		navBar.add(desktopPageLabel);
+
+		nextDesktopPageButton.setToolTipText("Próxima página de arquivos");
+		nextDesktopPageButton.setFocusable(false);
+		nextDesktopPageButton.addActionListener(e -> {
+			currentDesktopPage++;
+			updateDesktopPagination();
+		});
+		navBar.add(nextDesktopPageButton);
+
 		navBar.setFloatable(false);
 		navBar.setFocusable(false);
 	}
@@ -1114,7 +1126,6 @@ public class TMUI extends JFrame {
 		//
 		selectionToolBar.setFloatable(false);
 		selectionToolBar.setFocusable(false);
-		// selectionToolBar.setBorder(new BevelBorder(BevelBorder.LOWERED));
 	}
 
 	/**
@@ -1437,6 +1448,8 @@ public class TMUI extends JFrame {
 				});
 		blockSizeMenu.add(customBlockSizeMenuItem);
 		viewMenu.add(blockSizeMenu);
+        customTileSizeMenuItem.addActionListener(e -> doCustomTileSizeCommand());
+		viewMenu.add(customTileSizeMenuItem);
 		// Row-interleave Blocks
 		rowInterleaveBlocksMenuItem.setMnemonic(KeyEvent.VK_R);
 		rowInterleaveBlocksMenuItem.addActionListener(
@@ -1553,8 +1566,6 @@ public class TMUI extends JFrame {
 		imageMenu.addSeparator();
 		// Shift Left
 		shiftLeftMenuItem.setMnemonic(KeyEvent.VK_L);
-		// shiftLeftMenuItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT,
-		// Event.SHIFT_MASK));
 		shiftLeftMenuItem.addActionListener(
 				new ActionListener() {
 					public void actionPerformed(ActionEvent e) {
@@ -1564,8 +1575,6 @@ public class TMUI extends JFrame {
 		imageMenu.add(shiftLeftMenuItem);
 		// Shift Right
 		shiftRightMenuItem.setMnemonic(KeyEvent.VK_R);
-		// shiftRightMenuItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT,
-		// Event.SHIFT_MASK));
 		shiftRightMenuItem.addActionListener(
 				new ActionListener() {
 					public void actionPerformed(ActionEvent e) {
@@ -1575,8 +1584,6 @@ public class TMUI extends JFrame {
 		imageMenu.add(shiftRightMenuItem);
 		// Shift Up
 		shiftUpMenuItem.setMnemonic(KeyEvent.VK_U);
-		// shiftUpMenuItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_UP,
-		// Event.SHIFT_MASK));
 		shiftUpMenuItem.addActionListener(
 				new ActionListener() {
 					public void actionPerformed(ActionEvent e) {
@@ -1586,8 +1593,6 @@ public class TMUI extends JFrame {
 		imageMenu.add(shiftUpMenuItem);
 		// Shift Down
 		shiftDownMenuItem.setMnemonic(KeyEvent.VK_D);
-		// shiftDownMenuItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN,
-		// Event.SHIFT_MASK));
 		shiftDownMenuItem.addActionListener(
 				new ActionListener() {
 					public void actionPerformed(ActionEvent e) {
@@ -1840,8 +1845,6 @@ public class TMUI extends JFrame {
 	 **/
 
 	public void doNewCommand() {
-		// Show dialog for creating new file
-		// TMNewFileDialog newFileDialog = new TMNewFileDialog(this, xl);
 		int retVal = newFileDialog.showDialog();
 		if (retVal == JOptionPane.OK_OPTION) {
 			// create fileimage
@@ -1924,6 +1927,7 @@ public class TMUI extends JFrame {
 			buildReopenMenu();
 
 			// remove view from the FileImage and desktop
+			openViews.remove(view);
 			img.removeView(view);
 			desktop.remove(view);
 			view.dispose();
@@ -1936,17 +1940,13 @@ public class TMUI extends JFrame {
 		}
 
 		desktop.setSelectedFrame(null);
-		JInternalFrame[] frames = desktop.getAllFrames();
-		if (frames.length == 0) {
+		if (openViews.isEmpty()) {
+			currentDesktopPage = 0;
 			// no more frames left on the desktop, hide MDI menus and toolbars
 			disableMDIStuff();
 			setTitle("Tile Molester");
 		} else {
-			// select a random frame (Swing doesn't do it for you...)
-			try {
-				frames[0].setSelected(true);
-			} catch (Exception e) {
-			}
+			updateDesktopPagination();
 		}
 	}
 
@@ -1957,7 +1957,6 @@ public class TMUI extends JFrame {
 	 **/
 
 	public void saveResources(FileImage img) {
-		// TODO: should only save if # bookmarks | # of palettes > 0?
 		File resourceFile = TMFileResources.getResourceFileFor(img.getFile());
 		try {
 			File res = new File("./resources");
@@ -2035,6 +2034,8 @@ public class TMUI extends JFrame {
 			view.dispose();
 		}
 
+		openViews.clear();
+		currentDesktopPage = 0;
 		buildReopenMenu();
 		desktop.setSelectedFrame(null);
 		desktop.revalidate();
@@ -2060,7 +2061,6 @@ public class TMUI extends JFrame {
 
 			saveResources(img); // TODO
 
-			// if (img.isModified()) {
 			if (file.exists()) {
 				if (!file.canWrite()) {
 					JOptionPane.showMessageDialog(this,
@@ -2098,7 +2098,6 @@ public class TMUI extends JFrame {
 			} else {
 				doSaveAsCommand();
 			}
-			// }
 		}
 	}
 
@@ -2247,6 +2246,10 @@ public class TMUI extends JFrame {
 		}
 	}
 
+    public boolean hasCopiedSelection() {
+		return (copiedSelection != null);
+	}
+
 	/**
 	 *
 	 * Handles menu command "Clear".
@@ -2271,7 +2274,6 @@ public class TMUI extends JFrame {
 	public void doGoToCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMGoToDialog goToDialog = new TMGoToDialog(this, xl);
 			int retVal = goToDialog.showDialog();
 			if (retVal == JOptionPane.OK_OPTION) {
 				if (goToDialog.getMode() == TMGoToDialog.ABSOLUTE_MODE) {
@@ -2380,48 +2382,94 @@ public class TMUI extends JFrame {
 	/**
 	 *
 	 * Handles menu command "Tile".
-	 * Code ruthlessly stolen from some guy on the Java forums. Thanks and sorry. :)
+	 * Organiza as janelas da página atual lado a lado automaticamente.
 	 *
 	 **/
 
 	public void doTileCommand() {
-		JInternalFrame[] frames = desktop.getAllFrames();
-		// count frames that aren't iconized
-		int frameCount = 0;
-		for (int i = 0; i < frames.length; i++) {
-			if (!frames[i].isIcon())
-				frameCount++;
+		updateDesktopPagination();
+	}
+
+	/**
+	 *
+	 * Atualiza a paginação (máx. 2 janelas por página) e posiciona lado a lado.
+	 *
+	 **/
+
+	public void updateDesktopPagination() {
+		// Sincroniza caso alguma janela tenha sido fechada pelo botão X da própria janela interna
+		openViews.removeIf(v -> v.isClosed() || v.getParent() != desktop);
+
+		int totalViews = openViews.size();
+		int totalPages = Math.max(1, (int) Math.ceil((double) totalViews / VIEWS_PER_PAGE));
+
+		if (currentDesktopPage >= totalPages) {
+			currentDesktopPage = totalPages - 1;
 		}
-		int rows = (int) Math.sqrt(frameCount);
-		int cols = frameCount / rows;
-		int extra = frameCount % rows;
-		// number of columns with an extra row
-		int width = desktop.getWidth() / cols;
-		int height = desktop.getHeight() / rows;
-		int r = 0;
-		int c = 0;
-		for (int i = 0; i < frames.length; i++) {
-			if (!frames[i].isIcon()) {
-				frames[i].reshape(c * width, r * height, width, height);
-				r++;
-				if (r == rows) {
-					r = 0;
-					c++;
-					if (c == cols - extra) {
-						// start adding an extra row
-						rows++;
-						height = desktop.getHeight() / rows;
+		if (currentDesktopPage < 0) {
+			currentDesktopPage = 0;
+		}
+
+		int startIdx = currentDesktopPage * VIEWS_PER_PAGE;
+		int endIdx = Math.min(startIdx + VIEWS_PER_PAGE, totalViews);
+
+		for (int i = 0; i < totalViews; i++) {
+			TMView v = openViews.get(i);
+			boolean inCurrentPage = (i >= startIdx && i < endIdx);
+			v.setVisible(inCurrentPage);
+		}
+
+		Dimension areaSize = (desktopScrollPane != null)
+				? desktopScrollPane.getViewport().getSize()
+				: desktop.getSize();
+		int desktopW = areaSize.width;
+		int desktopH = areaSize.height;
+
+		int visibleCount = endIdx - startIdx;
+		if (visibleCount > 0 && desktopW > 0 && desktopH > 0) {
+			int sliceW = desktopW / visibleCount;
+			for (int i = 0; i < visibleCount; i++) {
+				TMView v = openViews.get(startIdx + i);
+				try {
+					if (v.isIcon()) {
+						v.setIcon(false);
 					}
+					if (v.isMaximum()) {
+						v.setMaximum(false);
+					}
+				} catch (java.beans.PropertyVetoException ignored) {
+				}
+				int x = i * sliceW;
+				int w = (i == visibleCount - 1) ? (desktopW - x) : sliceW;
+				v.setBounds(x, 0, w, desktopH);
+			}
+
+			TMView active = getSelectedView();
+			if (active == null || !active.isVisible()) {
+				try {
+					openViews.get(endIdx - 1).setSelected(true);
+				} catch (java.beans.PropertyVetoException ignored) {
 				}
 			}
 		}
+
+		if (desktopPageLabel != null) {
+			desktopPageLabel.setText(" " + (currentDesktopPage + 1) + "/" + totalPages + " ");
+		}
+		if (prevDesktopPageButton != null) {
+			prevDesktopPageButton.setEnabled(currentDesktopPage > 0);
+		}
+		if (nextDesktopPageButton != null) {
+			nextDesktopPageButton.setEnabled(currentDesktopPage < totalPages - 1);
+		}
+
 		desktop.revalidate();
+		desktop.repaint();
 	}
 
 	/**
 	 *
 	 * Handles menu command "Cascade".
-	 * Code ruthlessly stolen from some guy on the Java forums. Thanks and sorry. :)
 	 *
 	 **/
 
@@ -2429,12 +2477,8 @@ public class TMUI extends JFrame {
 		int FRAME_OFFSET = 30;
 		int xpos = 0, ypos = 0;
 		JInternalFrame frames[] = desktop.getAllFrames();
-		int cascadeWidth = desktop.getBounds().width - 5;
-		int cascadeHeight = desktop.getBounds().height - 5;
-		int frameHeight = cascadeHeight - frames.length * FRAME_OFFSET;
-		int frameWidth = cascadeWidth - frames.length * FRAME_OFFSET;
 		for (int i = frames.length - 1; i >= 0; i--) {
-			if (!frames[i].isIcon()) {
+			if (!frames[i].isIcon() && frames[i].isVisible()) {
 				frames[i].setLocation(xpos, ypos);
 				xpos += FRAME_OFFSET;
 				ypos += FRAME_OFFSET;
@@ -2452,7 +2496,6 @@ public class TMUI extends JFrame {
 	public void doArrangeIconsCommand() {
 		JInternalFrame[] frames = desktop.getAllFrames();
 		int xpos = 0;
-		int ypos = 0;
 		for (int i = 0; i < frames.length; i++) {
 			if (frames[i].isIcon()) {
 				JInternalFrame.JDesktopIcon icon = frames[i].getDesktopIcon();
@@ -2462,6 +2505,25 @@ public class TMUI extends JFrame {
 		}
 		desktop.revalidate();
 	}
+
+    public void doHexEditorCommand() {
+        TMView view = getSelectedView();
+        if (view == null) return;
+        doHexEditorCommand(view.getOffset());
+    }
+
+    public void doHexEditorCommand(int targetOffset) {
+        TMView view = getSelectedView();
+        if (view == null) return;
+        if (hexEditorDialog == null || !hexEditorDialog.isDisplayable()) {
+            hexEditorDialog = new TMHexEditorDialog(this, view);
+        } else {
+            hexEditorDialog.attachView(view);
+        }
+        hexEditorDialog.goToOffset(targetOffset);
+        hexEditorDialog.setVisible(true);
+        hexEditorDialog.toFront();
+    }
 
 	/**
 	 *
@@ -2650,7 +2712,6 @@ public class TMUI extends JFrame {
 		if (view != null) {
 			FileImage img = view.getFileImage();
 			TMView newView = createView(img, view.getTileCodec(), view.getPalette(), view.getMode());
-			// TODO: Copy palette
 			newView.setPalIndex(view.getPalIndex());
 			newView.setFGColor(view.getFGColor());
 			newView.setBGColor(view.getBGColor());
@@ -2773,7 +2834,6 @@ public class TMUI extends JFrame {
 	public void doStretchCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMStretchDialog stretchDialog = new TMStretchDialog(this, xl);
 			int retVal = stretchDialog.showDialog(view.getEditorCanvas().getSelectionCanvas().getCols(),
 					view.getEditorCanvas().getSelectionCanvas().getRows());
 			if (retVal == JOptionPane.OK_OPTION) {
@@ -2791,7 +2851,6 @@ public class TMUI extends JFrame {
 	public void doCanvasSizeCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMCanvasSizeDialog canvasSizeDialog = new TMCanvasSizeDialog(this, xl);
 			int retVal = canvasSizeDialog.showDialog(view.getCols(), view.getRows());
 			if (retVal == JOptionPane.OK_OPTION) {
 				view.setGridSize(canvasSizeDialog.getCols(), canvasSizeDialog.getRows());
@@ -2816,12 +2875,6 @@ public class TMUI extends JFrame {
 		}
 	}
 
-	/**
-	*
-	*
-	*
-	**/
-
 	public void doSizeBlockToCanvasCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
@@ -2830,16 +2883,9 @@ public class TMUI extends JFrame {
 		}
 	}
 
-	/**
-	*
-	*
-	*
-	**/
-
 	public void doCustomBlockSizeCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMBlockSizeDialog blockSizeDialog = new TMBlockSizeDialog(this, xl);
 			int retVal = blockSizeDialog.showDialog(view.getBlockWidth(), view.getBlockHeight());
 			if (retVal == JOptionPane.OK_OPTION) {
 				view.setSizeBlockToCanvas(false);
@@ -2849,12 +2895,6 @@ public class TMUI extends JFrame {
 		}
 	}
 
-	/**
-	*
-	*
-	*
-	**/
-
 	public void doRowInterleaveBlocksCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
@@ -2862,12 +2902,6 @@ public class TMUI extends JFrame {
 			rowInterleaveBlocksMenuItem.setSelected(view.getRowInterleaveBlocks());
 		}
 	}
-
-	/**
-	*
-	*
-	*
-	**/
 
 	public void doReopenCommand(File recentFile) {
 		if (recentFile.exists() && recentFile.canRead()) {
@@ -2891,13 +2925,11 @@ public class TMUI extends JFrame {
 			customCodecDialog.setVisible(true);
 			int retVal = 0; // TODO
 			if (retVal == JOptionPane.OK_OPTION) {
-				// create the codec
 				int bpp = customCodecDialog.getBitsPerPixel();
 				int rmask = customCodecDialog.getRedMask();
 				int gmask = customCodecDialog.getBlueMask();
 				int bmask = customCodecDialog.getGreenMask();
 				int amask = customCodecDialog.getAlphaMask();
-				// int endianness = customCodecDialog.getEndianness();
 				String desc = customCodecDialog.getDescription();
 				DirectColorTileCodec codec = new DirectColorTileCodec("", bpp, rmask, gmask, bmask, amask, desc);
 				addTileCodec(codec);
@@ -2991,25 +3023,11 @@ public class TMUI extends JFrame {
 	public void doAddToBookmarksCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMAddToTreeDialog addBookmarkDialog = new TMAddToTreeDialog(this,
-			// "Add_To_Bookmarks_Dialog_Title", xl);
 			int retVal = addBookmarkDialog.showDialog(view.getFileImage().getResources().getBookmarksRoot());
 			if (retVal == JOptionPane.OK_OPTION) {
-				// Create & Add the bookmark
 				FolderNode folder = addBookmarkDialog.getFolder();
-				String description = addBookmarkDialog.getDescription();
 				BookmarkItemNode bookmark = view.createBookmark(addBookmarkDialog.getDescription());
-
-				/*
-				 * view.addReversibleAction(
-				 * new ReversibleAddBookmarkAction(
-				 * bookmark
-				 * )
-				 * );
-				 */
-
 				folder.add(bookmark);
-
 				refreshBookmarksMenu();
 			}
 		}
@@ -3024,8 +3042,6 @@ public class TMUI extends JFrame {
 	public void doOrganizeBookmarksCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMOrganizeTreeDialog organizeBookmarksDialog = new TMOrganizeTreeDialog(this,
-			// "Organize_Bookmarks_Dialog_Title", xl);
 			organizeBookmarksDialog.showDialog(view.getFileImage().getResources().getBookmarksRoot());
 			refreshBookmarksMenu();
 		}
@@ -3040,24 +3056,12 @@ public class TMUI extends JFrame {
 	public void doAddToPalettesCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMAddToTreeDialog addPaletteDialog = new TMAddToTreeDialog(this,
-			// "Add_To_Palettes_Dialog_Title", xl);
 			int retVal = addPaletteDialog.showDialog(view.getFileImage().getResources().getPalettesRoot());
 			if (retVal == JOptionPane.OK_OPTION) {
-				// Add the palette
 				FolderNode folder = addPaletteDialog.getFolder();
 				String description = addPaletteDialog.getDescription();
 				PaletteItemNode palNode = new PaletteItemNode(view.getPalette(), description);
 				folder.add(palNode);
-
-				/*
-				 * view.addReversibleAction(
-				 * new ReversibleAddPaletteAction(
-				 * palette
-				 * )
-				 * );
-				 */
-
 				refreshPalettesMenu();
 			}
 		}
@@ -3069,11 +3073,22 @@ public class TMUI extends JFrame {
 	 *
 	 **/
 
+    public void syncPaletteToAllViews(TMPalette palette, int palIndex) {
+		JInternalFrame[] frames = desktop.getAllFrames();
+		for (int i = 0; i < frames.length; i++) {
+			if (frames[i] instanceof TMView) {
+				TMView v = (TMView) frames[i];
+				v.setPalette(palette);
+				v.setPalIndex(palIndex);
+				v.getEditorCanvas().unpackPixels();
+				v.getEditorCanvas().redraw();
+			}
+		}
+	}
+
 	public void doOrganizePalettesCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
-			// TMOrganizeTreeDialog organizePalettesDialog = new TMOrganizeTreeDialog(this,
-			// "Organize_Palettes_Dialog_Title", xl);
 			organizePalettesDialog.showDialog(view.getFileImage().getResources().getPalettesRoot());
 			refreshPalettesMenu();
 		}
@@ -3085,198 +3100,139 @@ public class TMUI extends JFrame {
 	 *
 	 **/
 
-	public void doEditColorsCommand() {
-		TMView view = getSelectedView();
-		if (view != null) {
-			// let user edit the color
-			Color newColor = JColorChooser.showDialog(this, "Edit Color", new Color(view.getFGColor()));
-			if (newColor != null) {
-				int rgb = newColor.getRGB();
-				TMPaletteVizualiser vizualiser = palettePane.getVizualiser();
+    public void doEditColorsCommand() {
+        TMView view = getSelectedView();
+        if (view != null) {
+            Color newColor = JColorChooser.showDialog(this, "Edit Color", new Color(view.getFGColor()));
+            if (newColor != null) {
+                int rgb = newColor.getRGB();
+                TMPaletteVizualiser vizualiser = palettePane.getVizualiser();
+                int colorIndex = vizualiser.getLastIndex();
 
-				int colorIndex = vizualiser.getLastIndex();
-				
-				view.addReversibleAction(new ReversiblePaletteEditAction(view, view.getPalette(), colorIndex, view.getPalette().getEntryRGB(colorIndex), rgb));
-				view.getPalette().setEntryRGB(colorIndex, rgb);
+                view.addReversibleAction(new ReversiblePaletteEditAction(view, view.getPalette(), colorIndex, view.getPalette().getEntryRGB(colorIndex), rgb));
+                view.getPalette().setEntryRGB(colorIndex, rgb);
 
-				this.setFGColor(rgb);
-				view.getEditorCanvas().unpackPixels();
-				view.getEditorCanvas().redraw();
-				repaint();
-			}
-			
-		}
-	}
+                this.setFGColor(rgb);
+                syncPaletteToAllViews(view.getPalette(), view.getPalIndex());
+                repaint();
+            }
+        }
+    }
 
-	/**
-	 *
-	 * Handles the menu command "Format Palette".
-	 *
-	 **/
+    public void doColorCodecCommand(ColorCodec codec) {
+        TMView view = getSelectedView();
+        if (view != null) {
+            view.getPalette().setCodec(codec);
+            syncPaletteToAllViews(view.getPalette(), view.getPalIndex());
+            refreshPalettePane();
+        }
+    }
 
-	public void doColorCodecCommand(ColorCodec codec) {
-		TMView view = getSelectedView();
-		if (view != null) {
-			view.getPalette().setCodec(codec);
-			view.getEditorCanvas().unpackPixels();
-			view.getEditorCanvas().redraw();
-			refreshPalettePane();
-		}
-	}
+    public void doPaletteSizeCommand() {
+        TMView view = getSelectedView();
+        if (view != null) {
+            int retVal = paletteSizeDialog.showDialog(view.getPalette().getSize());
+            if (retVal == JOptionPane.OK_OPTION) {
+                view.getPalette().setSize(paletteSizeDialog.getPaletteSize());
+                syncPaletteToAllViews(view.getPalette(), view.getPalIndex());
+                refreshPalettePane();
+            }
+        }
+    }
 
-	/**
-	 *
-	 * Handles the menu command "Set Palette Size".
-	 *
-	 **/
+    public void doNewPaletteCommand() {
+        TMView view = getSelectedView();
+        if (view != null) {
+            int retVal = newPaletteDialog.showDialog();
+            if (retVal == JOptionPane.OK_OPTION) {
+                int size = newPaletteDialog.getPaletteSize();
+                ColorCodec codec = newPaletteDialog.getCodec();
+                int endianness = newPaletteDialog.getEndianness();
 
-	public void doPaletteSizeCommand() {
-		TMView view = getSelectedView();
-		if (view != null) {
-			// TMPaletteSizeDialog paletteSizeDialog = new TMPaletteSizeDialog(this, xl);
-			int retVal = paletteSizeDialog.showDialog(view.getPalette().getSize());
-			if (retVal == JOptionPane.OK_OPTION) {
-				view.getPalette().setSize(paletteSizeDialog.getPaletteSize());
-				// TODO: Check some stuff
-				refreshPalettePane();
-			}
-		}
-	}
+                TMPalette palette = new TMPalette("ID", size, codec, endianness);
 
-	/**
-	 *
-	 * Handles the menu command "New Palette".
-	 *
-	 **/
+                syncPaletteToAllViews(palette, 0);
+                refreshPalettePane();
+                refreshPalettesMenu();
+            }
+        }
+    }
 
-	public void doNewPaletteCommand() {
-		TMView view = getSelectedView();
-		if (view != null) {
-			// TMNewPaletteDialog newPaletteDialog = new TMNewPaletteDialog(this, xl);
-			// newPaletteDialog.setCodecs(colorcodecs);
-			int retVal = newPaletteDialog.showDialog();
-			if (retVal == JOptionPane.OK_OPTION) {
-				// get input
-				int size = newPaletteDialog.getPaletteSize();
-				ColorCodec codec = newPaletteDialog.getCodec();
-				int endianness = newPaletteDialog.getEndianness();
+    public void doImportInternalPaletteCommand() {
+        TMView view = getSelectedView();
+        if (view != null) {
+            int retVal = importInternalPaletteDialog.showDialog();
+            if (retVal == JOptionPane.OK_OPTION) {
+                int offset = importInternalPaletteDialog.getOffset();
+                int size = importInternalPaletteDialog.getPaletteSize();
+                ColorCodec codec = importInternalPaletteDialog.getCodec();
+                int endianness = importInternalPaletteDialog.getEndianness();
+                boolean copy = importInternalPaletteDialog.getCopy();
 
-				// create the palette
-				TMPalette palette = new TMPalette("ID", size, codec, endianness);
+                byte[] data = view.getFileImage().getContents();
+                TMPalette palette = new TMPalette("ID", data, offset, size, codec, endianness, copy, false);
 
-				// set the new palette
-				view.setPalette(palette);
-				refreshPalettePane();
-				refreshPalettesMenu();
-			}
-		}
-	}
+                syncPaletteToAllViews(palette, 0);
+                refreshPalettePane();
+                refreshPalettesMenu();
+            }
+        }
+    }
 
-	/**
-	 *
-	 * Handles the menu command "Import Palette From This File".
-	 *
-	 **/
+    public void doImportExternalPaletteCommand() {
+        TMView view = getSelectedView();
+        if (view != null) {
+            if (new File(this.lastPath).exists()) {
+                this.paletteOpenChooser.setCurrentDirectory(new File(this.lastPath));
+            } else {
+                this.paletteOpenChooser.setCurrentDirectory(new File("."));
+            }
+            int retVal = paletteOpenChooser.showOpenDialog(this);
+            if (retVal == JFileChooser.APPROVE_OPTION) {
+                File file = paletteOpenChooser.getSelectedFile();
 
-	public void doImportInternalPaletteCommand() {
-		TMView view = getSelectedView();
-		if (view != null) {
-			// TMImportInternalPaletteDialog importInternalPaletteDialog = new
-			// TMImportInternalPaletteDialog(this, xl);
-			// importInternalPaletteDialog.setCodecs(colorcodecs);
-			int retVal = importInternalPaletteDialog.showDialog();
-			if (retVal == JOptionPane.OK_OPTION) {
-				// get input
-				int offset = importInternalPaletteDialog.getOffset();
-				int size = importInternalPaletteDialog.getPaletteSize();
-				ColorCodec codec = importInternalPaletteDialog.getCodec();
-				int endianness = importInternalPaletteDialog.getEndianness();
-				boolean copy = importInternalPaletteDialog.getCopy();
+                FileFilter ff = paletteOpenChooser.getFileFilter();
+                if (!(ff instanceof TMPaletteFileFilter)) {
+                    ff = getPaletteFilterForFile(file);
+                }
+                TMPaletteFileFilter pf = (TMPaletteFileFilter) ff;
+                int size = pf.getSize();
+                ColorCodec codec = getColorCodecByID(pf.getCodecID());
+                int offset = pf.getOffset();
+                int endianness = pf.getEndianness();
 
-				// create the palette
-				byte[] data = view.getFileImage().getContents();
-				TMPalette palette = new TMPalette("ID", data, offset, size, codec, endianness, copy, false);
+                byte[] data = new byte[size * codec.getBytesPerPixel()];
 
-				// set the new palette
-				view.setPalette(palette);
-				refreshPalettePane();
-				refreshPalettesMenu();
-			}
-		}
-	}
+                RandomAccessFile raf = null;
+                try {
+                    raf = new RandomAccessFile(file, "r");
+                    raf.seek(offset);
+                    raf.read(data);
+                    raf.close();
+                } catch (Exception e) {
+                    JOptionPane.showMessageDialog(this,
+                            xlate("Palette_Read_Error") + "\n" + e.getMessage(),
+                            "Tile Molester",
+                            JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
 
-	/**
-	 *
-	 * Handles the menu command "Import Palette From Another File".
-	 *
-	 **/
+                TMPalette palette = new TMPalette("ID", data, 0, size, codec, endianness, true, false);
 
-	public void doImportExternalPaletteCommand() {
-		TMView view = getSelectedView();
-		if (view != null) {
-			if (new File(this.lastPath).exists()) {
-				this.paletteOpenChooser.setCurrentDirectory(new File(this.lastPath));
-			} else {
-				this.paletteOpenChooser.setCurrentDirectory(new File("."));
-			}
-			// have the user select a file
-			int retVal = paletteOpenChooser.showOpenDialog(this);
-			if (retVal == JFileChooser.APPROVE_OPTION) {
-				// get the selected file
-				File file = paletteOpenChooser.getSelectedFile();
+                syncPaletteToAllViews(palette, 0);
+                refreshPalettePane();
+                refreshPalettesMenu();
+            }
+        }
+    }
 
-				// figure out palette info based on file filter
-				FileFilter ff = paletteOpenChooser.getFileFilter();
-				if (!(ff instanceof TMPaletteFileFilter)) {
-					ff = getPaletteFilterForFile(file);
-				}
-				TMPaletteFileFilter pf = (TMPaletteFileFilter) ff;
-				int size = pf.getSize();
-				ColorCodec codec = getColorCodecByID(pf.getCodecID());
-				int offset = pf.getOffset();
-				int endianness = pf.getEndianness();
-
-				// create buffer to hold the palette data
-				byte[] data = new byte[size * codec.getBytesPerPixel()];
-
-				// read the palette data
-				RandomAccessFile raf = null;
-				try {
-					raf = new RandomAccessFile(file, "r");
-					raf.seek(offset);
-					raf.read(data);
-					raf.close();
-				} catch (Exception e) {
-					JOptionPane.showMessageDialog(this,
-							xlate("Palette_Read_Error") + "\n" + e.getMessage(),
-							"Tile Molester",
-							JOptionPane.ERROR_MESSAGE);
-					return;
-				}
-
-				// create the palette
-				TMPalette palette = new TMPalette("ID", data, 0, size, codec, endianness, true, false);
-
-				// set the new palette
-				view.setPalette(palette);
-				refreshPalettePane();
-				refreshPalettesMenu();
-			}
-		}
-	}
-
-	/**
-	 *
-	 * Handles menu command "Palette Endianness".
-	 *
-	 **/
-
-	public void doPaletteEndiannessCommand(int endianness) {
-		TMView view = getSelectedView();
-		if (view != null) {
-			view.getPalette().setEndianness(endianness);
-		}
-	}
+    public void doPaletteEndiannessCommand(int endianness) {
+        TMView view = getSelectedView();
+        if (view != null) {
+            view.getPalette().setEndianness(endianness);
+            syncPaletteToAllViews(view.getPalette(), view.getPalIndex());
+        }
+    }
 
 	/**
 	 *
@@ -3297,21 +3253,15 @@ public class TMUI extends JFrame {
 	 *
 	 **/
 
-	public void doSelectPaletteCommand(TMPalette palette) {
+    public void doSelectPaletteCommand(TMPalette palette) {
 		TMView view = getSelectedView();
 		if (view != null) {
-			view.setPalette(palette);
+			syncPaletteToAllViews(palette, 0);
 			refreshPalettePane();
 			refreshPaletteEndiannessSelection(view);
 			refreshColorCodecSelection(view);
 		}
 	}
-
-	/**
-	*
-	*
-	*
-	**/
 
 	public void doDecreaseWidthCommand() {
 		TMView view = getSelectedView();
@@ -3321,12 +3271,6 @@ public class TMUI extends JFrame {
 		}
 	}
 
-	/**
-	*
-	*
-	*
-	**/
-
 	public void doIncreaseWidthCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
@@ -3335,12 +3279,6 @@ public class TMUI extends JFrame {
 		}
 	}
 
-	/**
-	*
-	*
-	*
-	**/
-
 	public void doDecreaseHeightCommand() {
 		TMView view = getSelectedView();
 		if (view != null) {
@@ -3348,12 +3286,6 @@ public class TMUI extends JFrame {
 			view.setScale(view.getScale());
 		}
 	}
-
-	/**
-	*
-	*
-	*
-	**/
 
 	public void doIncreaseHeightCommand() {
 		TMView view = getSelectedView();
@@ -3431,7 +3363,6 @@ public class TMUI extends JFrame {
 		saveAsMenuItem.setVisible(false);
 		saveAllMenuItem.setVisible(false);
 
-
 		Component[] menuComponents = fileMenu.getMenuComponents();
 		if (menuComponents.length >= 6) {
             menuComponents[5].setVisible(false);
@@ -3487,7 +3418,6 @@ public class TMUI extends JFrame {
             menuComponents[5].setVisible(true);
         }
 
-		// TODO: Enable previously hidden menu items w/ key accelerators
 		// Show Toolbar buttons
 		saveButton.setVisible(true);
 		cutButton.setVisible(true);
@@ -3544,7 +3474,6 @@ public class TMUI extends JFrame {
 		public TileCodecMenuItem(TileCodec codec) {
 			super(codec.getDescription()); // use description as button text
 			this.codec = codec;
-			// TODO: setToolTipText(exampleFormats)
 			addActionListener(
 					new ActionListener() {
 						public void actionPerformed(ActionEvent e) {
@@ -3727,10 +3656,10 @@ public class TMUI extends JFrame {
 	 *
 	 **/
 
-	public void setPalIndex(int palIndex) {
+    public void setPalIndex(int palIndex) {
 		TMView view = getSelectedView();
 		if (view != null) {
-			view.setPalIndex(palIndex);
+			syncPaletteToAllViews(view.getPalette(), palIndex);
 		}
 	}
 
@@ -3780,18 +3709,37 @@ public class TMUI extends JFrame {
 	 **/
 
 	public void addViewToDesktop(TMView view) {
+		boolean wasEmpty = openViews.isEmpty();
 		desktop.add(view);
+		openViews.add(view);
+
+		// Listener para atualizar a paginação se o usuário fechar a janela pelo botão X
+		view.addInternalFrameListener(new javax.swing.event.InternalFrameAdapter() {
+			public void internalFrameClosed(javax.swing.event.InternalFrameEvent e) {
+				openViews.remove(view);
+				if (openViews.isEmpty()) {
+					currentDesktopPage = 0;
+					disableMDIStuff();
+					setTitle("Tile Molester");
+				} else {
+					updateDesktopPagination();
+				}
+			}
+		});
+
+		if (wasEmpty) {
+			// this is the first frame, show the MDI toolbars and menus
+			enableMDIStuff();
+		}
+
+		// Vai para a página onde o novo arquivo foi adicionado e aplica o Tile automático
+		currentDesktopPage = (openViews.size() - 1) / VIEWS_PER_PAGE;
+		updateDesktopPagination();
+
 		try {
 			view.setSelected(true);
 		} catch (java.beans.PropertyVetoException x) {
 			x.printStackTrace();
-		}
-		desktop.revalidate();
-		desktop.repaint();
-
-		if (desktop.getAllFrames().length == 1) {
-			// this is the first frame, show the MDI toolbars and menus
-			enableMDIStuff();
 		}
 	}
 
@@ -3819,7 +3767,6 @@ public class TMUI extends JFrame {
 		for (int i = 0; i < tilecodecs.size(); i++) {
 			addTileCodec((TileCodec) tilecodecs.get(i));
 		}
-
 	}
 
 	/**
@@ -3893,7 +3840,6 @@ public class TMUI extends JFrame {
 	private void initFileOpenChooser() {
 		fileOpenChooser.setAcceptAllFileFilterUsed(false);
 		fileOpenChooser.resetChoosableFileFilters();
-		// TODO: Sort alphabetically by description...
 		String extlist = "";
 		for (int i = 0; i < filefilters.size(); i++) {
 			TMTileCodecFileFilter cff = (TMTileCodecFileFilter) filefilters.get(i);
@@ -4162,7 +4108,7 @@ public class TMUI extends JFrame {
 
 	/**
 	 *
-	 * Menu item that represents a bookmark.
+	 * Menu item that represents a palette.
 	 *
 	 **/
 
@@ -4216,6 +4162,10 @@ public class TMUI extends JFrame {
 		refreshUndoRedo();
 
 		setTitle("Tile Molester - " + view.getTitle());
+
+        if (hexEditorDialog != null && hexEditorDialog.isVisible()) {
+			hexEditorDialog.attachView(view);
+		}
 	}
 
 	/**
@@ -4235,7 +4185,6 @@ public class TMUI extends JFrame {
 	 **/
 
 	public void refreshModeSelection(TMView view) {
-		// select the correct mode menu item
 		if (view.getMode() == TileCodec.MODE_1D) {
 			_1DimensionalMenuItem.setSelected(true);
 		} else {
@@ -4391,6 +4340,9 @@ public class TMUI extends JFrame {
 	 **/
 
 	public void openFile(File file) {
+		// Guarda a vista ativa antes de abrir o novo ficheiro para herdar as configurações
+		TMView previousView = getSelectedView();
+
 		System.gc();
 		// read file
 		FileLoaderThread thread = null;
@@ -4398,7 +4350,7 @@ public class TMUI extends JFrame {
 			thread = new FileLoaderThread(file);
 		} catch (OutOfMemoryError e) {
 			JOptionPane.showMessageDialog(this,
-					xlate("Out_Of_Memory") + "\n" + file.length() + " bytes needed to load file.", // i18n
+					xlate("Out_Of_Memory") + "\n" + file.length() + " bytes needed to load file.",
 					"Tile Molester",
 					JOptionPane.ERROR_MESSAGE);
 			return;
@@ -4451,17 +4403,43 @@ public class TMUI extends JFrame {
 			// create default resources
 			new TMFileResources(img, this);
 		}
-		// figure out mode and codec based on file filter
-		FileFilter ff = fileOpenChooser.getFileFilter();
-		if (!(ff instanceof TMTileCodecFileFilter)) {
-			ff = getTileCodecFilterForFile(file);
-		}
-		int mode = ((TMTileCodecFileFilter) ff).getDefaultMode();
-		TileCodec tc = getTileCodecByID(((TMTileCodecFileFilter) ff).getCodecID());
-		TMPalette pal = new TMPalette("PAL000", TMPalette.defaultPalette, getColorCodecByID("CF01"),
-				ColorCodec.LITTLE_ENDIAN, true);
 
-		addViewToDesktop(createView(img, tc, pal, mode));
+		TMView newView;
+        if (previousView != null) {
+            // Herda codec, modo, a MESMA paleta, grelha, zoom e offset da janela que estava aberta
+            TileCodec tc = previousView.getTileCodec();
+            int mode = previousView.getMode();
+            TMPalette pal = previousView.getPalette();
+
+            newView = createView(img, tc, pal, mode);
+            newView.setPalIndex(previousView.getPalIndex());
+			newView.setFGColor(previousView.getFGColor());
+			newView.setBGColor(previousView.getBGColor());
+			newView.setSizeBlockToCanvas(previousView.getSizeBlockToCanvas());
+			newView.setGridSize(previousView.getCols(), previousView.getRows());
+			if (!previousView.getSizeBlockToCanvas()) {
+				newView.setBlockDimensions(previousView.getBlockWidth(), previousView.getBlockHeight());
+			}
+			newView.setRowInterleaveBlocks(previousView.getRowInterleaveBlocks());
+			newView.setBlockGridVisible(previousView.isBlockGridVisible());
+			newView.setTileGridVisible(previousView.isTileGridVisible());
+			newView.setPixelGridVisible(previousView.isPixelGridVisible());
+			newView.setScale(previousView.getScale());
+			newView.setAbsoluteOffset(previousView.getOffset());
+		} else {
+			// figure out mode and codec based on file filter
+			FileFilter ff = fileOpenChooser.getFileFilter();
+			if (!(ff instanceof TMTileCodecFileFilter)) {
+				ff = getTileCodecFilterForFile(file);
+			}
+			int mode = ((TMTileCodecFileFilter) ff).getDefaultMode();
+			TileCodec tc = getTileCodecByID(((TMTileCodecFileFilter) ff).getCodecID());
+			TMPalette pal = new TMPalette("PAL000", TMPalette.defaultPalette, getColorCodecByID("CF01"),
+					ColorCodec.LITTLE_ENDIAN, true);
+			newView = createView(img, tc, pal, mode);
+		}
+
+		addViewToDesktop(newView);
 
 		Vector recentFiles = TileMolester.settings.getRecentFiles();
 		// Remove file from recentFiles, if it's there
@@ -4510,7 +4488,6 @@ public class TMUI extends JFrame {
 
 		private File recentFile;
 
-		// creates a recentfilemenuitem for the given file.
 		public RecentFileMenuItem(File recentFile) {
 			super(recentFile.getName());
 			setToolTipText(recentFile.getAbsolutePath());
@@ -4529,12 +4506,6 @@ public class TMUI extends JFrame {
 
 	}
 
-	/**
-	*
-	*
-	*
-	**/
-
 	public ColorCodec[] getColorCodecs() {
 		ColorCodec[] ccs = new ColorCodec[colorcodecs.size()];
 		for (int i = 0; i < ccs.length; i++) {
@@ -4542,7 +4513,6 @@ public class TMUI extends JFrame {
 		}
 		return ccs;
 	}
-
 
 	/**
 	 *
@@ -4577,7 +4547,6 @@ public class TMUI extends JFrame {
 	 **/
 	public void addToRecentFiles(File f) {
 		Vector recentFiles = TileMolester.settings.getRecentFiles();
-		// make sure it's not already in the list
 		for (int i = 0; i < recentFiles.size(); i++) {
 			File rf = (File) recentFiles.get(i);
 			if (rf.compareTo(f) == 0) {
@@ -4585,13 +4554,38 @@ public class TMUI extends JFrame {
 				break;
 			}
 		}
-		// add it
 		recentFiles.insertElementAt(f, 0);
-		// check for "overflow"
 		int maxRecentFiles = TileMolester.settings.getMaxRecentFiles();
 		if (recentFiles.size() > maxRecentFiles) {
 			recentFiles.remove(maxRecentFiles - 1);
 		}
 		TileMolester.settings.setRecentFiles(recentFiles);
+	}
+
+    public void doCustomTileSizeCommand() {
+		TMView view = getSelectedView();
+		if (view == null) return;
+
+		TMEditorCanvas ec = view.getEditorCanvas();
+		JSpinner wSpinner = new JSpinner(new SpinnerNumberModel(ec.getTileWidth(), 1, 256, 1));
+		JSpinner hSpinner = new JSpinner(new SpinnerNumberModel(ec.getTileHeight(), 1, 256, 1));
+
+		JPanel panel = new JPanel(new GridLayout(2, 2, 6, 6));
+		panel.add(new JLabel("Largura (px):"));
+		panel.add(wSpinner);
+		panel.add(new JLabel("Altura (px):"));
+		panel.add(hSpinner);
+
+		int ret = JOptionPane.showConfirmDialog(
+			this, panel, "Tamanho do Tile (px)",
+			JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE
+		);
+		if (ret == JOptionPane.OK_OPTION) {
+			int w = (Integer) wSpinner.getValue();
+			int h = (Integer) hSpinner.getValue();
+			ec.setTileDimensions(w, h);
+			view.revalidate();
+			view.repaint();
+		}
 	}
 }

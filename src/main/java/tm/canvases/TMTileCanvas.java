@@ -45,6 +45,60 @@ public class TMTileCanvas extends TMPixelCanvas {
 
     private boolean showTileGrid=false;
 
+    protected int tileWidth = 8;
+    protected int tileHeight = 8;
+
+    public int getTileWidth() {
+        return tileWidth;
+    }
+
+    public int getTileHeight() {
+        return tileHeight;
+    }
+
+    public int getScaledTileWidth() {
+        return Math.max(1, (int)(scale * tileWidth));
+    }
+
+    public int getScaledTileHeight() {
+        return Math.max(1, (int)(scale * tileHeight));
+    }
+
+    public void setTileDimensions(int w, int h) {
+        this.tileWidth = Math.max(1, w);
+        this.tileHeight = Math.max(1, h);
+        this.pixdata = new int[Math.max(64, tileWidth * tileHeight)];
+        if (cols > 0 && rows > 0) {
+            setGridSize(cols, rows);
+            setScale(scale);
+            unpackPixels();
+            redraw();
+        }
+    }
+
+    private boolean isCustom4bppLinearReverse() {
+        if (codec == null) return false;
+        if (tileWidth == 8 && tileHeight == 8) return false;
+        String desc = codec.getDescription().toLowerCase();
+        return codec.getBitsPerPixel() == 4
+            && desc.contains("linear")
+            && desc.contains("reverse");
+    }
+
+    protected int getEffectiveBytesPerRow() {
+        if (isCustom4bppLinearReverse()) {
+            return (tileWidth + 1) / 2;
+        }
+        return (codec != null) ? codec.getBytesPerRow() : 0;
+    }
+
+    protected int getEffectiveTileSize() {
+        if (isCustom4bppLinearReverse()) {
+            return getEffectiveBytesPerRow() * tileHeight;
+        }
+        return (codec != null) ? codec.getTileSize() : 0;
+    }
+
 /**
 *
 * Creates a tile pane, with <code>bits</code> as the encoded tile data source.
@@ -158,7 +212,7 @@ public class TMTileCanvas extends TMPixelCanvas {
 **/
 
     public void setGridSize(int cols, int rows) {
-        setCanvasSize(cols*8, rows*8);
+        setCanvasSize(cols * tileWidth, rows * tileHeight);
         this.cols = cols;
         this.rows = rows;
     }
@@ -170,39 +224,49 @@ public class TMTileCanvas extends TMPixelCanvas {
 **/
 
     public void packTile(int x, int y) {
-        int pixOfs;
-        int bitsOfs, pos;
-        // encode single atomic tile
-        bitsOfs = getTileBitsOffset(x, y);
-        if (bitsOfs >= 0) {
-            // copy pixels
-            pixOfs = (y * 8 * canvasWidth) + (x * 8);
-            pos = 0;
-            if (codec.getBitsPerPixel() <= 8) {
-                int colorCount = codec.getColorCount();
-                int colorIndex = palIndex * colorCount;
-                // map RGB values to palette indices
-                for (int p=0; p<8; p++) {
-                    for (int q=0; q<8; q++) {
-                        pixdata[pos++] = palette.indexOf(colorIndex, pixels[pixOfs++]);
+        int bitsOfs = getTileBitsOffset(x, y);
+        if (bitsOfs < 0) return;
+
+        int pixOfs = (y * tileHeight * canvasWidth) + (x * tileWidth);
+        int colorCount = codec.getColorCount();
+        int colorIndex = palIndex * colorCount;
+
+        if (isCustom4bppLinearReverse() && palette != null) {
+            int bpr = getEffectiveBytesPerRow();
+            int byteStride = (mode == TileCodec.MODE_1D) ? bpr : bpr * cols;
+            for (int p = 0; p < tileHeight; p++) {
+                int rowPix = pixOfs + (p * canvasWidth);
+                int rowByte = bitsOfs + (p * byteStride);
+                for (int q = 0; q < tileWidth; q++) {
+                    int byteIdx = rowByte + (q >> 1);
+                    if (byteIdx >= 0 && byteIdx < bits.length) {
+                        int idx = palette.indexOf(colorIndex, pixels[rowPix + q]) & 0x0F;
+                        if ((q & 1) == 0) {
+                            bits[byteIdx] = (byte)((bits[byteIdx] & 0xF0) | idx);
+                        } else {
+                            bits[byteIdx] = (byte)((bits[byteIdx] & 0x0F) | (idx << 4));
+                        }
                     }
-                    pixOfs += canvasWidth - 8;
                 }
             }
-            else {
-                // non-palettized: color is actual 32-bit ARGB value
-                for (int p=0; p<8; p++) {
-                    for (int q=0; q<8; q++) {
-                        pixdata[pos++] = pixels[pixOfs++];
-                    }
-                    pixOfs += canvasWidth - 8;
+            return;
+        }
+
+        int copyW = Math.min(tileWidth, 8);
+        int copyH = Math.min(tileHeight, 8);
+        for (int p = 0; p < 8; p++) {
+            for (int q = 0; q < 8; q++) {
+                if (p < copyH && q < copyW) {
+                    int argb = pixels[pixOfs + p * canvasWidth + q];
+                    pixdata[p * 8 + q] = (codec.getBitsPerPixel() <= 8)
+                        ? palette.indexOf(colorIndex, argb)
+                        : argb;
+                } else {
+                    pixdata[p * 8 + q] = 0;
                 }
             }
-            codec.encode(pixdata, bits, bitsOfs, getStride());
         }
-        else {
-            // not valid tile, do nothing
-        }
+        codec.encode(pixdata, bits, bitsOfs, getStride());
     }
 
 /**
@@ -233,53 +297,57 @@ public class TMTileCanvas extends TMPixelCanvas {
 
     public void unpackPixels() {
         if (codec == null) return;
-        int[] decodedTile;
-        int pixOfs = 0;
-        int bitsOfs, tileOfs, pos;
-        int colorIndex = palIndex * codec.getColorCount(); // only valid for palettized codecs
+        int colorIndex = palIndex * codec.getColorCount();
         int bpp = codec.getBitsPerPixel();
         int stride = getStride();
-        // render grid of atomic tiles
-        for (int i=0; i<rows; i++) {
-            for (int j=0; j<cols; j++) {
-                bitsOfs = getTileBitsOffset(j, i);
+        boolean custom4bpp = isCustom4bppLinearReverse();
+        int bpr = getEffectiveBytesPerRow();
+        int byteStride = (mode == TileCodec.MODE_1D) ? bpr : bpr * cols;
+
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) {
+                int bitsOfs = getTileBitsOffset(j, i);
+                int basePix = (i * tileHeight * canvasWidth) + (j * tileWidth);
                 if (bitsOfs >= 0) {
-                    decodedTile = codec.decode(bits, bitsOfs, stride);
-                    // copy pixels
-                    tileOfs = pixOfs;
-                    pos = 0;
-                    if ((bpp <= 8) && (palette != null)) {
-                        // map palette indices to RGB values
-                        for (int p=0; p<8; p++) {
-                            for (int q=0; q<8; q++) {
-                                pixels[tileOfs++] = palette.getEntryRGB(colorIndex + decodedTile[pos++]);
+                    if (custom4bpp && palette != null) {
+                        for (int p = 0; p < tileHeight; p++) {
+                            int rowPix = basePix + (p * canvasWidth);
+                            int rowByte = bitsOfs + (p * byteStride);
+                            for (int q = 0; q < tileWidth; q++) {
+                                int byteIdx = rowByte + (q >> 1);
+                                int idx = 0;
+                                if (byteIdx >= 0 && byteIdx < bits.length) {
+                                    int b = bits[byteIdx] & 0xFF;
+                                    idx = ((q & 1) == 0) ? (b & 0x0F) : ((b >> 4) & 0x0F);
+                                }
+                                pixels[rowPix + q] = palette.getEntryRGB(colorIndex + idx);
                             }
-                            tileOfs += canvasWidth - 8;
+                        }
+                    } else {
+                        int[] decodedTile = codec.decode(bits, bitsOfs, stride);
+                        for (int p = 0; p < tileHeight; p++) {
+                            int rowPix = basePix + (p * canvasWidth);
+                            for (int q = 0; q < tileWidth; q++) {
+                                if (p < 8 && q < 8) {
+                                    int val = decodedTile[p * 8 + q];
+                                    pixels[rowPix + q] = ((bpp <= 8) && (palette != null))
+                                        ? palette.getEntryRGB(colorIndex + val)
+                                        : val;
+                                } else {
+                                    pixels[rowPix + q] = 0x7F7F7F;
+                                }
+                            }
                         }
                     }
-                    else {
-                        // non-palettized: color is actual 32-bit ARGB value
-                        for (int p=0; p<8; p++) {
-                            for (int q=0; q<8; q++) {
-                                pixels[tileOfs++] = decodedTile[pos++];
-                            }
-                            tileOfs += canvasWidth - 8;
+                } else {
+                    for (int p = 0; p < tileHeight; p++) {
+                        int rowPix = basePix + (p * canvasWidth);
+                        for (int q = 0; q < tileWidth; q++) {
+                            pixels[rowPix + q] = 0x7F7F7F;
                         }
                     }
                 }
-                else {
-                    // not valid tile, fill with gray pixels
-                    tileOfs = pixOfs;
-                    for (int p=0; p<8; p++) {
-                        for (int q=0; q<8; q++) {
-                            pixels[tileOfs++] = 0x7F7F7F;
-                        }
-                        tileOfs += canvasWidth - 8;
-                    }
-                }
-                pixOfs += 8;    // next tile column
             }
-            pixOfs += canvasWidth*7;    // next tile row
         }
         source.newPixels();
     }
@@ -292,46 +360,10 @@ public class TMTileCanvas extends TMPixelCanvas {
 
     public void packPixels() {
         if (codec == null) return;
-        int pixOfs = 0;
-        int bitsOfs, tileOfs, pos;
-        int colorCount = codec.getColorCount();    // only valid for palettized codecs
-        int colorIndex = palIndex * colorCount;
-        int bpp = codec.getBitsPerPixel();
-        int stride = getStride();
-        // encode grid of atomic tiles
-        for (int i=0; i<rows; i++) {
-            for (int j=0; j<cols; j++) {
-                bitsOfs = getTileBitsOffset(j, i);
-                if (bitsOfs >= 0) {
-                    // copy pixels
-                    tileOfs = pixOfs;
-                    pos = 0;
-                    if ((bpp <= 8) && (palette != null)) {
-                        // map RGB values to palette indices
-                        for (int p=0; p<8; p++) {
-                            for (int q=0; q<8; q++) {
-                                pixdata[pos++] = palette.indexOf(colorIndex, pixels[tileOfs++]);
-                            }
-                            tileOfs += canvasWidth - 8;
-                        }
-                    }
-                    else {
-                        // non-palettized: color is actual 32-bit ARGB value
-                        for (int p=0; p<8; p++) {
-                            for (int q=0; q<8; q++) {
-                                pixdata[pos++] = pixels[tileOfs++];
-                            }
-                            tileOfs += canvasWidth - 8;
-                        }
-                    }
-                    codec.encode(pixdata, bits, bitsOfs, stride);
-                }
-                else {
-                    // not valid tile, do nothing
-                }
-                pixOfs += 8;    // next tile column
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) {
+                packTile(j, i);
             }
-            pixOfs += canvasWidth*7;    // next tile row
         }
     }
 
@@ -358,12 +390,12 @@ public class TMTileCanvas extends TMPixelCanvas {
     private void drawTileGrid(Graphics g) {
         g.setColor(Color.red);     // gridline color
         // draw horizontal lines
-        for (int i=1; i<rows; i++) {
-            g.fillRect(0, (int)(i*scale*8), getWidth(), 1);
+        for (int i = 1; i < rows; i++) {
+            g.fillRect(0, (int)(i * scale * tileHeight), getWidth(), 1);
         }
         // draw vertical lines
-        for (int i=1; i<cols; i++) {
-            g.fillRect((int)(i*scale*8), 0, 1, getHeight());
+        for (int i = 1; i < cols; i++) {
+            g.fillRect((int)(i * scale * tileWidth), 0, 1, getHeight());
         }
     }
 
@@ -407,15 +439,10 @@ public class TMTileCanvas extends TMPixelCanvas {
     protected int getTileBitsOffset(int x, int y) {
         int relOfs = (y * getRowSize()) + (x * getTileIncrement());
         int absOfs = relOfs + offset;
-        // range check
-        int limit = 0;
-        if (mode == TileCodec.MODE_1D) {
-            limit = bits.length - codec.getTileSize();
-        }
-        else {
-            limit = bits.length - getRowIncrement();
-        }
-        if (absOfs <= limit) return absOfs;
+        int limit = (mode == TileCodec.MODE_1D)
+            ? bits.length - getEffectiveTileSize()
+            : bits.length - getRowIncrement();
+        if (absOfs >= 0 && absOfs <= limit) return absOfs;
         return -1;
     }
 
@@ -427,7 +454,7 @@ public class TMTileCanvas extends TMPixelCanvas {
 
     public int getRowSize() {
         if (codec != null)
-            return cols * codec.getTileSize();
+            return cols * getEffectiveTileSize();
         else
             return 0;
     }
@@ -452,7 +479,9 @@ public class TMTileCanvas extends TMPixelCanvas {
 **/
 
     public int getTileIncrement() {
-        return (mode == TileCodec.MODE_1D) ? codec.getTileSize() : codec.getBytesPerRow();
+        return (mode == TileCodec.MODE_1D)
+            ? getEffectiveTileSize()
+            : getEffectiveBytesPerRow();
     }
 
 /**
@@ -462,7 +491,7 @@ public class TMTileCanvas extends TMPixelCanvas {
 **/
 
     public int getRowIncrement() {
-        return codec.getTileSize() * cols;
+        return getEffectiveTileSize() * cols;
     }
 
 /**
